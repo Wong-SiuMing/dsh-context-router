@@ -323,26 +323,41 @@ window.__ModuleLoader__.load({
       </g>
       <rect x=".3" y=".3" width="99.4" height="99.4" rx="21.7" fill="none" stroke="#fff" stroke-opacity=".16" stroke-width=".6"/>
     </svg>`)
-    const muted = {color:"var(--dsw-alias-label-tertiary)"}
+    // Inherit DSH's color-scheme. These values are applied only to this panel.
+    const palette = {
+      surface:"light-dark(#fff, #0b0f20)",
+      text:"light-dark(#111b37, #eef1ff)",
+      muted:"light-dark(#506080, #b4bfe0)",
+      border:"light-dark(#dbe2f4, #2a3353)",
+      active:"light-dark(#5453e8, #8faeff)",
+      savings:"light-dark(#423cbc, #b7cbff)",
+      marker:"light-dark(#5452bf, #969ef6)",
+      stats:"radial-gradient(ellipse 44% 150% at 102% 127%, light-dark(#c1edff, #3772ac91), transparent 86%), "+
+        "linear-gradient(108deg, light-dark(#f1f5ff, #151e40), light-dark(#eeefff, #21214e) 63%, light-dark(#e4dfff, #372575))"
+    }
+    const border = "1px solid "+palette.border
+    const muted = {color:palette.muted}
+    const summary = {cursor:"pointer",fontWeight:600,color:palette.marker}
+    const label = {color:palette.text}
     const row = {display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}
-    const ctrl = {color:"inherit",background:"transparent",font:"inherit",border:"1px solid var(--dsw-alias-border-l1)",borderRadius:6,padding:"5px 8px",maxWidth:"100%"}
+    const ctrl = {color:"inherit",background:"transparent",font:"inherit",border,borderRadius:6,padding:"5px 8px",maxWidth:"100%"}
     const num = v=>v == null ? "—" : v.toLocaleString()
     const ms = v=>v == null ? "—" : num(v) + " ms"
     function Strip({useProjection,t}) {
       const React = require("react"), h = React.createElement
       const v = useProjection("dshContextRouter")
       if (!v) return null
-      return h("section",{style:{height:"100%",boxSizing:"border-box",padding:"18px clamp(14px,3vw,32px) 28px",fontSize:13,lineHeight:1.6,overflow:"auto",overflowWrap:"anywhere",color:"var(--dsw-alias-label-primary)"}},
-        h("header",{style:{display:"flex",alignItems:"baseline",gap:10,flexWrap:"wrap",paddingBottom:12,borderBottom:"1px solid var(--dsw-alias-border-l1)"}},
+      return h("section",{style:{height:"100%",boxSizing:"border-box",padding:"18px clamp(14px,3vw,32px) 28px",fontSize:13,lineHeight:1.6,overflow:"auto",overflowWrap:"anywhere",color:palette.text,backgroundColor:palette.surface}},
+        h("header",{style:{display:"flex",alignItems:"baseline",gap:10,flexWrap:"wrap",paddingBottom:12,borderBottom:border}},
           h("img",{src:iconURL,width:32,height:32,alt:"",style:{alignSelf:"center",flexShrink:0}}),
           h("strong",{style:{fontSize:17}},t("title")),
           h("span",{style:muted},"v0.14.0"),
           h("span",{style:{...muted,marginInlineStart:"auto"}},[v.provider,v.model].filter(Boolean).join(" / ") || t("unknown")," · ",t(v.mode)," · ",t(v.routeState))),
         h(QuickStatus,{v,t}),
-        h("details",{style:{marginTop:12}},h("summary",{style:{cursor:"pointer",fontWeight:600}},t("layers")),
+        h("details",{style:{marginTop:12}},h("summary",{style:summary},h("span",{style:label},t("layers"))),
           h("p",{style:{...muted,marginBlock:8}},t("flow")),
           h("ul",{style:{marginBlock:8,paddingInlineStart:20}},["layerRules","layerSkills","layerTools","layerHistory"].map(key=>h("li",{key,style:{marginBlock:5}},t(key))))),
-        h("details",{style:{marginTop:14}},h("summary",{style:{cursor:"pointer",fontWeight:600}},t("details")),h(Inspector,{v,t})))
+        h("details",{style:{marginTop:14}},h("summary",{style:summary},h("span",{style:label},t("details"))),h(Inspector,{v,t})))
     }
     function QuickStatus({v,t}) {
       const React = require("react"), h = React.createElement
@@ -357,21 +372,20 @@ window.__ModuleLoader__.load({
         cal.samples ? num(cal.samples)+" "+t("estimatePairs") : t(cal.source==="learning"?"estimateLearning":"estimateBase"),
         range && t("estimateRange")
       ].filter(Boolean).join(" · ")
-      const border="1px solid var(--dsw-alias-border-l1)"
       const grid=min=>({display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min("+min+"px,100%),1fr))",gap:"14px 18px"})
-      const item = (label,value,note,large=false) => h("div",{style:{minWidth:0}},
+      const item = (label,value,note,large=false,color) => h("div",{style:{minWidth:0}},
         h("div",{style:{...muted,fontSize:12}},label),
-        h("div",{style:{fontSize:large?22:16,fontWeight:600,overflowWrap:"anywhere"}},value),
+        h("div",{style:{fontSize:large?22:16,fontWeight:600,color,overflowWrap:"anywhere"}},value),
         note && h("div",{style:{...muted,fontSize:12}},note))
       const tokenLabel=count=>count==null?"—":num(count)+" "+t("tokens")
-      return h("section",{"aria-label":t("quick"),style:{marginTop:16,border,borderRadius:12,fontVariantNumeric:"tabular-nums"}},
+      return h("section",{"aria-label":t("quick"),style:{marginTop:16,border,borderRadius:12,overflow:"hidden",fontVariantNumeric:"tabular-nums"}},
         h("div",{style:{...row,padding:"12px 18px",borderBottom:border}},
           h("strong",null,t("quick")),
-          h("span",{style:{marginInlineStart:"auto"}},h("span",{style:{color:active?"#0baf96":"currentColor"}},"● "),t(!v.routing?"notConfirmed":active?"observing":"savedUnknown")),
+          h("span",{style:{marginInlineStart:"auto"}},h("span",{style:{color:active?palette.active:"currentColor"}},"● "),t(!v.routing?"notConfirmed":active?"observing":"savedUnknown")),
           h("span",{style:muted},mode)),
-        h("div",{style:{...grid(232),padding:"16px 18px",background:"rgba(25,165,147,0.07)"}},
+        h("div",{style:{...grid(232),padding:"16px 18px",background:palette.stats}},
           item(t("inputTotal"),tokenLabel(v.inputTotal),null,true),
-          item(t("estimatedSaved"),saved==null ? "—" : (saved>0?"≈ ":"")+amount+" "+t("tokens"),quality,true)),
+          item(t("estimatedSaved"),saved==null ? "—" : (saved>0?"≈ ":"")+amount+" "+t("tokens"),quality,true,palette.savings)),
         h("div",{style:{...grid(128),padding:"16px 18px"}},
           item(t("visibleTools"),num(v.tools)),
           item(t("actualStatus"),v.skillTotal==null?"—":num(v.skills)+" / "+num(v.skillTotal)),
@@ -396,7 +410,7 @@ window.__ModuleLoader__.load({
         v.untracked && h("div",{role:"status"},t("untracked")),
         h("div",{style:row},h("input",{type:"search",style:{...ctrl,flex:"1 1 140px",minWidth:0},value:query,placeholder:t("query"),"aria-label":t("query"),
           onChange:e=>{setQuery(e.target.value);setLimit(30)}}),
-          ["all","used","unused"].map(k=>h("button",{key:k,type:"button","aria-pressed":filter===k,style:{...ctrl,cursor:"pointer",fontWeight:filter===k?700:400,borderColor:filter===k?"currentColor":"var(--dsw-alias-border-l1)"},onClick:()=>{setFilter(k);setLimit(30)}},t(k)))),
+          ["all","used","unused"].map(k=>h("button",{key:k,type:"button","aria-pressed":filter===k,style:{...ctrl,cursor:"pointer",fontWeight:filter===k?700:400,borderColor:filter===k?"currentColor":palette.border},onClick:()=>{setFilter(k);setLimit(30)}},t(k)))),
         h("div",{style:{...row,marginTop:6}},t("matched")+" "+num(results.length)+" / "+num(v.items.length),
           (query || filter!=="all") && h("button",{type:"button",style:ctrl,onClick:()=>{setQuery("");setFilter("all");setLimit(30)}},t("clear"))),
         h("details",null,h("summary",{style:{cursor:"pointer"}},t("metrics")," · ",t("sessionCache")," ",fields.sessionCache),
@@ -405,7 +419,7 @@ window.__ModuleLoader__.load({
         h("p",{style:muted},t("hint"))),
         !results.length && h("p",null,t(v.tools===null || !v.provider ? "unavailable" :
           filter==="used" && !v.items.some(x=>x.used) ? "noCalls" : "empty")),
-        results.slice(0,limit).map(x=>h("div",{key:x.kind+":"+x.name,style:{...row,padding:"5px 0",borderBottom:"1px solid var(--dsw-alias-border-l1)"}},
+        results.slice(0,limit).map(x=>h("div",{key:x.kind+":"+x.name,style:{...row,padding:"5px 0",borderBottom:border}},
           h("span",{style:{...muted,minWidth:82}},t(x.kind)),h("code",{style:{flex:"1 1 135px",minWidth:0}},x.name),
           h("span",{style:muted},x.groups.map(g=>t(g)).join(" / ")),
           h("span",{style:{minWidth:80,textAlign:"end"}},num(x.chars)+" "+t("chars")),

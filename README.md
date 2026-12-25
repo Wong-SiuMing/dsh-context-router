@@ -1,8 +1,8 @@
 ![DSH 上下文路由按需加载工具，查股价时从六个示例工具中选出行情，追问导出 Excel 时保留行情并补上表格。](docs/overview-zh.png)
 
-[English](README.en.md) · [安装](#安装) · [使用与校准](docs/usage.md) · [基准与限制](docs/benchmarks.md) · [MIT](LICENSE)
+[English](README.en.md) · [下载 v0.14.0](https://github.com/Wong-SiuMing/dsh-context-router/releases/tag/v0.14.0) · [安装](#安装) · [使用与校准](docs/usage.md) · [基准与限制](docs/benchmarks.md) · [MIT](LICENSE)
 
-适用于 DeepSeek Harness 标准和 PTC 模式。筛选在本地完成，保留 PTC 固定内置工具，无需额外调用模型。
+**DSH Context Router** 为 DeepSeek Harness 按任务筛选插件、MCP 工具和技能，减少发给模型的无关说明。支持标准和 PTC 模式，保留 PTC 固定内置工具。筛选在本地完成，无需额外调用模型。
 
 ## 从查资料到做表格
 
@@ -19,18 +19,19 @@
 
 **版本** 0.14.0 · **适用 DSH** 0.3.0-rc.4 / 0.3.0-rc.5 / 0.4.0-alpha.1
 
-从项目目录运行下面的命令，在独立的 `router-demo` 配置中试用。使用与 DSH 匹配的 Node.js 版本。
+下载[安装包](https://github.com/Wong-SiuMing/dsh-context-router/releases/download/v0.14.0/dsh-context-router-0.14.0.tgz)，在下载目录执行以下命令，使用独立的 `router-demo` 配置试用。
+
+```sh
+dsh plugin --profile router-demo add ./dsh-context-router-0.14.0.tgz
+dsh --profile router-demo web
+```
+
+开发者也可以从源码安装。使用与 DSH 匹配的 Node.js 版本，从项目根目录执行以下命令。
 
 ```sh
 npm ci --ignore-scripts
 dsh plugin --profile router-demo add ./
 dsh --profile router-demo web
-```
-
-已有构建好的安装包时，可在安装包所在目录直接运行以下命令，无需构建或授权安装脚本。
-
-```sh
-dsh plugin --profile router-demo add ./dsh-context-router-0.14.0.tgz
 ```
 
 进入同一配置的会话，发送新问题，打开 **上下文路由 · 按需加载**。在高级观测里可以按名称检索实际声明，查看已调用的工具、缓存读写和耗时。不要将其他注册了 `context_router_expand` 的版本同时启用。

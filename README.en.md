@@ -1,8 +1,8 @@
 ![DSH Context Router filters six sample tools down to Quotes for a stock price request, then adds Sheets for an Excel follow-up.](docs/overview-en.png)
 
-[简体中文](README.md) · [Install](#install) · [Usage and calibration](docs/usage.md) · [Benchmarks](docs/benchmarks.md) · [MIT](LICENSE)
+[简体中文](README.md) · [Download v0.14.0](https://github.com/Wong-SiuMing/dsh-context-router/releases/tag/v0.14.0) · [Install](#install) · [Usage and calibration](docs/usage.md) · [Benchmarks](docs/benchmarks.md) · [MIT](LICENSE)
 
-A DeepSeek Harness plugin for Standard and PTC modes. It filters tools locally, keeps PTC built-ins and makes no extra model calls.
+**DSH Context Router** filters plugins, MCP tools and skills by task so DeepSeek Harness sends fewer irrelevant descriptions to the model. It runs locally in Standard and PTC modes, keeps PTC built-ins and makes no extra model calls.
 
 ## What happens during a conversation?
 
@@ -17,18 +17,19 @@ Matching depends on the names and descriptions visible to the current agent. The
 
 Version 0.14.0 supports DSH 0.3.0-rc.4 / 0.3.0-rc.5 / 0.4.0-alpha.1. Use a Node.js version supported by your DSH release.
 
-From a checkout, try an isolated profile first.
+Download the [release package](https://github.com/Wong-SiuMing/dsh-context-router/releases/download/v0.14.0/dsh-context-router-0.14.0.tgz) and run these commands from its directory to try it in an isolated profile.
+
+```sh
+dsh plugin --profile router-demo add ./dsh-context-router-0.14.0.tgz
+dsh --profile router-demo web
+```
+
+Developers can instead run the following commands from the root of a source checkout.
 
 ```sh
 npm ci --ignore-scripts
 dsh plugin --profile router-demo add ./
 dsh --profile router-demo web
-```
-
-If you have the prebuilt package, run this from its directory instead of linking a checkout.
-
-```sh
-dsh plugin --profile router-demo add ./dsh-context-router-0.14.0.tgz
 ```
 
 Open a conversation in that profile, send a message and select **Context router · On demand**. Expand advanced observations to search declarations, see calls and inspect token counts and timing. Avoid enabling another package that registers `context_router_expand` in the same profile.
