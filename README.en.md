@@ -1,6 +1,6 @@
 ![DSH Context Router filters six sample tools down to Quotes for a stock price request, then adds Sheets for an Excel follow-up.](docs/overview-en.png)
 
-[简体中文](README.md) · **[Download the latest release](https://github.com/Wong-SiuMing/dsh-context-router/releases/latest)** · [Install](#install) · [Usage and calibration](docs/usage.md) · [Benchmarks](docs/benchmarks.md) · [MIT](LICENSE)
+[简体中文](README.md) · **[Download the latest release](https://github.com/Wong-SiuMing/dsh-context-router/releases/latest)** · [Install](#install) · [Watch the demo](#three-turn-demo) · [Usage and calibration](docs/usage.md) · [Benchmarks](docs/benchmarks.md) · [MIT](LICENSE)
 
 **DSH Context Router** automatically selects plugin tools, MCP tools and skill summaries available in DeepSeek Harness before each request. Just describe what you want to do.
 
@@ -30,6 +30,12 @@ dsh --profile router-demo web
 Open a conversation in that profile, send a message and select **Context router · On demand**. Expand advanced observations to search declarations, see calls and inspect token counts and timing. Avoid enabling another package that registers `context_router_expand` in the same profile.
 
 To uninstall, run `dsh plugin --profile router-demo remove dsh-context-router`.
+
+## Three-turn demo
+
+![A quote request selects finance tools. An Excel follow-up adds spreadsheet tools. Switching to Rhino drops both groups. The tool count changes from 6 to 10 and back to 6.](docs/demo-en.gif)
+
+*Replay of v0.14.0 routing decisions in an isolated Standard-mode DSH session with 48 simulated business tools and 24 skill summaries. Counts include the skill and recovery tools. The demo shows selection only. No live quote, file or 3D model was produced.*
 
 ## Automatic calibration for the active model
 

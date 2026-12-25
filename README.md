@@ -1,6 +1,6 @@
 ![DSH 上下文路由按需加载工具，查股价时从六个示例工具中选出行情，追问导出 Excel 时保留行情并补上表格。](docs/overview-zh.png)
 
-[English](README.en.md) · **[下载最新正式版](https://github.com/Wong-SiuMing/dsh-context-router/releases/latest)** · [安装](#安装) · [使用与校准](docs/usage.md) · [基准与限制](docs/benchmarks.md) · [MIT](LICENSE)
+[English](README.en.md) · **[下载最新正式版](https://github.com/Wong-SiuMing/dsh-context-router/releases/latest)** · [安装](#安装) · [动态演示](#三轮对话演示) · [使用与校准](docs/usage.md) · [基准与限制](docs/benchmarks.md) · [MIT](LICENSE)
 
 **DSH Context Router** 在每轮请求发出前，自动筛选 DeepSeek Harness 已启用的第三方插件工具、MCP 工具和技能摘要。你只需说想做什么，工具选择交给插件。
 
@@ -30,6 +30,12 @@ dsh --profile router-demo web
 进入同一配置的会话，发送新问题，打开 **上下文路由 · 按需加载**。在高级观测里可以按名称检索实际声明，查看已调用的工具、缓存读写和耗时。不要将其他注册了 `context_router_expand` 的版本同时启用。
 
 移除插件请在对应配置执行 `dsh plugin --profile router-demo remove dsh-context-router`。
+
+## 三轮对话演示
+
+![查股价时加载行情工具，追问做成 Excel 时补上表格工具，换到 Rhino 建模时移除前两组。已声明工具数依次为 6、10、6。](docs/demo-zh.gif)
+
+*标准模式下的路由回放。数据来自 v0.14.0 在 DSH 隔离环境中的实际筛选，使用 48 个模拟业务工具和 24 个技能摘要。工具数含技能入口和补充工具。动画只展示选择过程，没有实际查价、写文件或建模。*
 
 ## 安装后自动按本机模型校准
 
