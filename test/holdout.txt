@@ -1,0 +1,12 @@
+帮我找下项目里所有叫 config.json 的文件，看看哪个还在用旧的接口地址。|glob,read
+翻一下思源里上次聊供应商交期的那篇会议记录，把最后定下来的日期和负责人列给我。|skill,siyuan-notes,siyuan_search,siyuan_read_doc
+宁德时代现在多少钱了？顺便看看最近20个交易日有没有放量。|stock_price,stock_kline
+给我写个 Python 脚本，拉取沪深两市最新的涨停池，按行业汇总成 Excel，跑一遍看看。|skill,a-stock-data,xlsx,write,pwsh
+犀牛里我选中的这个外壳，外边倒个 R2 的圆角，再转成网格导出 STL 给我打样。|rhino_fillet,rhino_mesh,rhino_export
+看看任务看板上还有哪些没做完的，明天北京时间早上九点提醒我过一遍。|task_board_list,schedule_create
+帮我画一张雨夜便利店的横版插画，暖黄色灯光，街上一个人都没有。|skill,imagegen,generate_image
+有时候明明没干多少活，到了晚上却特别累，这是为什么啊？|
+Could you check the official Python release notes online and tell me what changed in the latest stable release? |web_search,web_fetch
+The checkout page crashes when the cart is empty. Track down the bug, patch it, and run the existing tests. |grep,read,edit,pwsh
+Take the product photo in hero.png and swap the background for a sunny kitchen, but leave the product exactly as it is. |skill,imagegen,read_image,edit_image
+Can you turn the meeting notes in kickoff.docx into a five-slide PowerPoint for the client? |skill,docx,pptx,pwsh

@@ -1,0 +1,74 @@
+{
+  "name": "dsh-context-router",
+  "version": "0.14.0",
+  "type": "module",
+  "engines": {
+    "dsh": "0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "router.js",
+    "projection.js",
+    "live.js",
+    "catalog-filter.js",
+    "client.js",
+    "icon.svg",
+    "locale/*.json",
+    "cordis.patch.yml",
+    "README.md",
+    "README.en.md",
+    "LICENSE",
+    "docs/benchmarks.md",
+    "docs/usage.md",
+    "docs/standard.png",
+    "docs/ptc.png",
+    "docs/benchmark.svg"
+  ],
+  "dependencies": {
+    "zod": "4.6.6"
+  },
+  "scripts": {
+    "test": "node --check client.js && node --check catalog-filter.js && node --test test/router.test.js test/experiment.test.js test/budget.test.js test/stable.test.js test/v5.test.js test/live.test.js test/catalog-filter.test.js test/four-layer.test.js",
+    "bench": "node test/bench.js",
+    "test:host": "node test/desktop.cjs",
+    "market:index": "node test/market-index.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  },
+  "description": "Route tools, MCP servers and skills on demand in DeepSeek Harness. Inspect each step in Standard and PTC modes.",
+  "author": "Wong-SiuMing",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Wong-SiuMing/dsh-context-router.git"
+  },
+  "homepage": "https://github.com/Wong-SiuMing/dsh-context-router#readme",
+  "bugs": {
+    "url": "https://github.com/Wong-SiuMing/dsh-context-router/issues"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "context-routing",
+    "mcp",
+    "skills"
+  ]
+}

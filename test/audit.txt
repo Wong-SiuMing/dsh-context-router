@@ -1,0 +1,8 @@
+帮我找找项目里哪些配置文件写了旧域名，顺便看看具体配在哪儿|glob,grep,read
+Can you check the museum’s official website for the Louvre’s Friday opening hours?|web_search,web_fetch
+每周五下午四点半提醒我交周报|schedule_create
+把这张照片后面的路人去掉，其他地方别动|skill,imagegen,edit_image
+Write a Python script that finds duplicate photos in a folder and test it on a few sample files.|write,pwsh
+把 Rhino 里选中的外壳边缘倒个 2 毫米的圆角，再转成网格导出 STL|skill,sculta,rhino_fillet,rhino_mesh,rhino_export
+帮我翻翻思源里上次装修的笔记，看看厨房台面最后定了什么材料|skill,siyuan-notes,siyuan_search,siyuan_read_doc
+把比亚迪和宁德时代的最新股价、近一个月的每日收盘价整理成一张 Excel 表|stock_price,stock_kline,skill,xlsx,write,pwsh

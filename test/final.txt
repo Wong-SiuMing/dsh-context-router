@@ -1,0 +1,10 @@
+翻一下思源里上次供应商评审的完整记录，再对照工作区的报价说明.txt，哪些交期承诺没写进去？|skill,siyuan_search,siyuan_read_doc,read
+Check the latest quote for 600036 against the alert threshold in watchlist.json. How far apart are they?|stock_price,read
+把任务看板上还没做完的客户回访列出来，明早九点提醒我逐个跟进。|task_board_list,schedule_create
+Compare the error in checkout.png with the exact wording on https://docs.stripe.com/error-codes and explain what the customer should do next.|read_image,web_fetch
+查一下宁德时代最近 20 个交易日的日 K 线，再搜同期公司发布的公告，看看放量最大那天附近有什么消息。|stock_kline,web_search
+Find the approved booth dimensions in our SiYuan notes, read the full brief, then export the current Rhino model with the dimensions in the filename.|skill,siyuan_search,siyuan_read_doc,rhino_export
+看看仓库里还有哪些源码写死了旧域名 api.example.org，把匹配的文件名和行号列给我。|grep
+Round the edges of the selected Rhino enclosure to 1.5 mm and export it as a STEP file.|rhino_fillet,rhino_export
+把我上传的咖啡豆包装照片改成浅灰色背景，袋子上的字和折痕都保留。|skill,edit_image
+Which folders under our workspace contain a pnpm-lock.yaml file? Just list the paths.|glob

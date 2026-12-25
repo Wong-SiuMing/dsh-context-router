@@ -1,0 +1,12 @@
+Check CATL's latest A-share quote, fetch one official filing, and flag any mismatch.|stock_price,web_fetch,skill,a-stock-data
+读入这张发票照片，去除背景并生成适合电商详情页的清爽主图。|read_image,edit_image,skill,imagegen
+Turn the tables in the supplied PDF into a clean XLSX, preserving totals and adding a source column.|read,skill,pdf,xlsx
+从思源笔记找出“发布会”相关决策，整理成要点后安排下周一提醒。|siyuan_search,siyuan_read_doc,schedule_create,skill,siyuan-notes
+Fillet the bracket edges, verify it is a watertight mesh, and export an STL for printing.|rhino_fillet,rhino_mesh,rhino_export,skill,sculta
+读取任务板中逾期卡片，按优先级给出一个移动端看板布局草案。|task_board_list,skill,frontend-design
+Search two current sources and write a compact bilingual brief comparing their claims.|web_search,web_fetch
+把工作区里包含 TODO 的 JS 文件找出来，统计每个文件的命中行并列成清单。|glob,grep
+Read the latest stock K-line and create a simple annotated image showing support and resistance.|stock_kline,generate_image,skill,a-stock-data,imagegen
+从网页抓取产品规格，生成一张适合销售复盘的对比信息图。|web_fetch,generate_image,skill,imagegen
+Create a weekly review reminder only if the task board still has unresolved release blockers.|task_board_list,schedule_create
+读取一张结构草图，给出 Rhino 网格导出前的倒角建议。|read_image,rhino_mesh,rhino_fillet,skill,sculta

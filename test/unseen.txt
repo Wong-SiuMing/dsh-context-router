@@ -1,0 +1,8 @@
+把销售团队近三个月的客户回访记录整理成可筛选的复盘表，并标出流失预警和跟进负责人|glob,read,grep,xlsx,skill
+根据官网最新公告和内部产品说明，写一页新品上市决策简报，注明来源和发布日期|web_search,web_fetch,read,docx,skill
+将实验室拍摄的显微图按样本编号去重、裁切关键区域并生成带比例尺的对比图板|glob,read_image,edit_image,imagegen,skill
+为仓库盘点设计一份从入库到补货的流程图和异常处理清单，供一线主管培训使用|write,frontend-design,docx,skill
+从知识库中找出历次客户投诉处理规则，合并成一份客服新人可检索的处置手册|siyuan_search,siyuan_read_doc,siyuan-notes,docx,skill
+结合最近交易日的价格和日K走势，给出某只A股的风险观察摘要并列出需要人工复核的信号|stock_price,stock_kline,a-stock-data,skill
+根据建筑师提供的尺寸约束，制作一个可打印的机械支架模型并导出标准交换文件|read,sculta,rhino_mesh,rhino_export,skill
+把项目看板中本周到期的事项汇总成每周一上午的跟进提醒，并保留负责人和截止日期|task_board_list,schedule_create,skill

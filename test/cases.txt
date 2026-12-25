@@ -1,0 +1,22 @@
+用 Python 修改这个脚本后跑测试|glob,read,grep,edit,pwsh
+把产品参考图的颜色换成墨绿，其他不变|read_image,edit_image,imagegen,skill
+把研究结果做成 Excel 表格|skill,xlsx,write,pwsh
+调研日本市场并做一份 PPT|web_search,web_fetch,skill,pptx,write,pwsh
+找到笔记并读出全文|siyuan_search,siyuan_read_doc,skill,siyuan-notes
+分析股票的历史行情|stock_price,stock_kline,skill,a-stock-data
+把外壳圆角调大|rhino_fillet
+给我一些随机数字|
+帮我弄一下|
+用 Rhino 生成网格并把效果图做成海报|rhino_mesh,skill,imagegen,generate_image
+在 Rhino 里把选中的外壳边缘做 2 mm 圆角，生成细分网格后导出 STL。|skill,sculta,rhino_fillet,rhino_mesh,rhino_export
+Create a square watercolor illustration of a sleepy fox under a moonlit maple tree, with no lettering.|skill,imagegen,generate_image
+作業フォルダの product.png を確認して、商品の形やロゴは変えずに背景だけを白にしてください。|skill,imagegen,read_image,edit_image
+Redesign the existing checkout page for mobile, keeping the current React components and payment logic intact.|skill,frontend-design,glob,grep,read,edit,pwsh
+查一下贵州茅台现在的价格，再用最近60个交易日的日K线判断它是否站上20日均线，注明数据时间。|stock_price,stock_kline
+写一个 Python 脚本获取沪深300成分股最近一期的净利润和营收，运行后按行业汇总成 Excel 工作簿。|skill,a-stock-data,xlsx,write,pwsh
+Busca dónde se lanza el error «Invalid timezone» en este repositorio, corrige el fallo y ejecuta las pruebas relacionadas.|grep,glob,read,edit,pwsh
+在思源笔记里找到上次关于包装改版的会议纪要，读完后跟任务看板上的待办核对一下，列出遗漏项，不要修改。|skill,siyuan-notes,siyuan_search,siyuan_read_doc,task_board_list
+À partir du rapport annuel en PDF et des commentaires dans le document Word, prépare une présentation PowerPoint de six diapositives.|skill,pdf,docx,pptx,glob,write,pwsh
+Find the latest stable Python release on the official website, open its release notes, and summarize the main changes with source links.|web_search,web_fetch
+每周一到周五北京时间下午四点半提醒我提交工时记录，从下周一开始。|schedule_create
+不用查行情，也别写代码。用买水果的例子给我解释一下什么叫加权平均。|

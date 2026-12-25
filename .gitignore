@@ -1,0 +1,11 @@
+node_modules/
+_tmp_*
+tmp_*
+*.tgz
+*.log
+.env
+.env.*
+.npmrc
+release/
+.DS_Store
+Thumbs.db

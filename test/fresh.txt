@@ -1,0 +1,12 @@
+请从本地项目目录找出最近更新的产品规格书，核对其中电池容量与官网公开规格是否一致，并用中英双语列出差异。|glob,read,web_search,web_fetch
+Read the attached storefront photo and draft a bilingual accessibility caption noting the visible entrance, signage, and any uncertainty.|read_image
+为咖啡烘焙店查找两家供应商公开的可持续包装政策，比较可回收性与认证依据，并用英文写一段采购摘要。|web_search,web_fetch
+Create a clean bilingual poster concept for a neighborhood blood-donation drive, with the exact headline “Give Blood, Give Hope / 献血传递希望” and clear date-and-location placeholders.|generate_image,imagegen
+请读取本地季度销售表，按地区汇总收入并指出缺失值；用英文给出可复核的计算口径。|glob,read,xlsx,skill
+Draft a bilingual two-page onboarding guide for a small clinic’s appointment desk, using plain language and a short privacy checklist.|docx,skill
+Find the latest public guidance on heat safety for outdoor construction crews, then summarize practical actions in Chinese and English with source links.|web_search,web_fetch
+Based on the supplied product photo, create an edited version that keeps the same backpack identity but replaces the background with a neutral studio setting.|edit_image,imagegen,skill
+在本地 CAD 文件清单中定位泵支架模型，检查网格是否适合3D打印，并导出一份可交付的网格格式。|glob,sculta,skill
+Build a bilingual briefing comparing publicly reported urban bus electrification targets in two cities; distinguish announced goals from completed deployments.|web_search,web_fetch
+请检索思源笔记中关于客户访谈的既有要点，整理为中英双语的五问访谈提纲，并标出引用的笔记来源。|siyuan_search,siyuan_read_doc,siyuan-notes,skill
+Create a small parametric mesh study of a desk cable clip with a rounded slot, then export a printable model and note the assumed dimensions in English and Chinese.|sculta,skill

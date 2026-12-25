@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Context Router",
+    "description": "Load third-party tools, MCP servers and skill summaries on demand. Request a missing capability by name. Inspect estimates and usage in Standard and PTC modes."
+  }
+}
