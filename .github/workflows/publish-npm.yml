@@ -1,0 +1,72 @@
+name: Publish npm package
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the latest stable release to npm (unchecked = dry run)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: npm-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'Wong-SiuMing/dsh-context-router' &&
+      ((github.event_name == 'release' && !github.event.release.prerelease) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Fetch and verify the exact GitHub release archive
+        id: archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          if [[ -n "$EVENT_TAG" && "$EVENT_TAG" != "$latest" ]]; then
+            echo "Skipping release that is not marked latest."
+            exit 0
+          fi
+          [[ "$latest" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version=${latest#v}
+          file="dsh-context-router-$version.tgz"
+          gh release download "$latest" --repo "$GITHUB_REPOSITORY" -p "$file" -p SHA256SUMS
+          expected=$(awk -v file="$file" '$2 == file {print $1}' SHA256SUMS)
+          [[ "$expected" =~ ^[a-fA-F0-9]{64}$ ]]
+          echo "$expected  $file" | sha256sum --check -
+          tar -xOzf "$file" package/package.json | jq -e --arg version "$version" '
+            .name == "dsh-context-router" and .version == $version and
+            .repository.url == "git+https://github.com/Wong-SiuMing/dsh-context-router.git"'
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+
+      - name: Publish verified package or run a preview
+        if: steps.archive.outputs.file != ''
+        env:
+          FILE: ${{ steps.archive.outputs.file }}
+          PUBLISH: ${{ github.event_name == 'release' || inputs.publish }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          flags=(--access public --tag latest --ignore-scripts --registry=https://registry.npmjs.org/)
+          if [[ "$PUBLISH" != true ]]; then
+            flags+=(--dry-run)
+          fi
+          npm publish "./$FILE" "${flags[@]}"
