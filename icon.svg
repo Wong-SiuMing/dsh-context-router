@@ -1,9 +1,158 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48" role="img" aria-label="DSH Context Router">
-  <rect width="48" height="48" rx="13" fill="#103b40"/>
-  <path d="M11 24h6c8 0 7-12 15-12h5M17 24c8 0 7 12 15 12h5" fill="none" stroke="#58e3c6" stroke-width="3.8" stroke-linecap="round"/>
-  <path d="M17 24h18" fill="none" stroke="#8baeb5" stroke-width="3.8" stroke-linecap="round"/>
-  <circle cx="11" cy="24" r="5.2" fill="white"/>
-  <circle cx="36" cy="12" r="4" fill="#65f2ca"/>
-  <circle cx="36" cy="36" r="4" fill="#65f2ca"/>
-  <circle cx="36" cy="24" r="3.5" fill="#c6d6df"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="128" height="128" aria-label="DSH Context Router" role="img">
+  <defs>
+    <clipPath id="mask">
+      <rect width="100" height="100" rx="22"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#mask)">
+    <defs>
+      <linearGradient id="v" x2="0" y2="1">
+        <stop stop-color="#060924"/>
+        <stop offset=".29" stop-color="#0C0A32"/>
+        <stop offset=".5" stop-color="#1C0F5F"/>
+        <stop offset=".72" stop-color="#2D18B8"/>
+        <stop offset=".9" stop-color="#3445F0"/>
+        <stop offset="1" stop-color="#498BFC"/>
+      </linearGradient>
+      <radialGradient id="a" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(105 36) rotate(-31) scale(63 37)">
+        <stop offset="0" stop-color="#AD37F3" stop-opacity="0.76"/>
+        <stop offset="0.37" stop-color="#8A2CCE" stop-opacity="0.65"/>
+        <stop offset="0.77" stop-color="#631CC2" stop-opacity="0.18"/>
+        <stop offset="1" stop-color="#501A9C" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="b" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(32 78) rotate(-15) scale(53 42)">
+        <stop offset="0" stop-color="#4239FF" stop-opacity="0.7"/>
+        <stop offset="0.62" stop-color="#3821CA" stop-opacity="0.38"/>
+        <stop offset="1" stop-color="#1E0C92" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="f" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(20 114) rotate(-23) scale(46 44)">
+        <stop offset="0" stop-color="#7AE4FF" stop-opacity="0.7"/>
+        <stop offset="0.58" stop-color="#3E9FFF" stop-opacity="0.56"/>
+        <stop offset="1" stop-color="#438DFF" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="c" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(75 106) rotate(-31) scale(92 55)">
+        <stop offset="0" stop-color="#81EBFF"/>
+        <stop offset="0.4" stop-color="#49AAFF" stop-opacity="0.97"/>
+        <stop offset="0.72" stop-color="#4384FF" stop-opacity="0.68"/>
+        <stop offset="1" stop-color="#4165FC" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="d" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(80 119) rotate(-36) scale(93 55)">
+        <stop offset="0" stop-color="#CCF6FF"/>
+        <stop offset="0.32" stop-color="#8EDEFF" stop-opacity="0.97"/>
+        <stop offset="0.63" stop-color="#63C9FF" stop-opacity="0.71"/>
+        <stop offset="1" stop-color="#487BFF" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="e" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(80 122) rotate(-26) scale(82 52)">
+        <stop offset="0" stop-color="#F7F8FF"/>
+        <stop offset="0.34" stop-color="#EAF5FF" stop-opacity="0.98"/>
+        <stop offset="0.69" stop-color="#D7F2FF" stop-opacity="0.75"/>
+        <stop offset="1" stop-color="#CAF5FF" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+    <rect width="100" height="100" fill="url(#v)"/>
+    <rect width="100" height="100" fill="url(#a)"/>
+    <rect width="100" height="100" fill="url(#b)"/>
+    <rect width="100" height="100" fill="url(#f)"/>
+    <rect width="100" height="100" fill="url(#c)"/>
+    <rect width="100" height="100" fill="url(#d)"/>
+    <rect width="100" height="100" fill="url(#e)"/>
+    <g id="starlight" fill="#fff">
+      <defs>
+        <path id="glint" d="M0-1Q.14-.14 1 0Q.14.14 0 1Q-.14.14-1 0Q-.14-.14 0-1Z"/>
+      </defs>
+      <use href="#glint" transform="translate(40.85 4.25) scale(0.873)" opacity="0.011"/>
+      <use href="#glint" transform="translate(50 4.25) scale(0.902)" opacity="0.017"/>
+      <use href="#glint" transform="translate(59.15 4.25) scale(0.873)" opacity="0.011"/>
+      <use href="#glint" transform="translate(22.55 13.4) scale(0.902)" opacity="0.017"/>
+      <use href="#glint" transform="translate(31.7 13.4) scale(1.095)" opacity="0.059"/>
+      <use href="#glint" transform="translate(40.85 13.4) scale(1.241)" opacity="0.091"/>
+      <use href="#glint" transform="translate(50 13.4) scale(1.294)" opacity="0.103"/>
+      <use href="#glint" transform="translate(59.15 13.4) scale(1.241)" opacity="0.091"/>
+      <use href="#glint" transform="translate(68.3 13.4) scale(1.095)" opacity="0.059"/>
+      <use href="#glint" transform="translate(77.45 13.4) scale(0.902)" opacity="0.017"/>
+      <use href="#glint" transform="translate(13.4 22.55) scale(0.902)" opacity="0.017"/>
+      <use href="#glint" transform="translate(22.55 22.55) scale(1.19)" opacity="0.08"/>
+      <use href="#glint" transform="translate(31.7 22.55) scale(1.464)" opacity="0.14"/>
+      <use href="#glint" transform="translate(40.85 22.55) scale(1.649)" opacity="0.18"/>
+      <use href="#glint" transform="translate(50 22.55) scale(1.714)" opacity="0.194"/>
+      <use href="#glint" transform="translate(59.15 22.55) scale(1.649)" opacity="0.18"/>
+      <use href="#glint" transform="translate(68.3 22.55) scale(1.464)" opacity="0.14"/>
+      <use href="#glint" transform="translate(77.45 22.55) scale(1.19)" opacity="0.08"/>
+      <use href="#glint" transform="translate(86.6 22.55) scale(0.902)" opacity="0.017"/>
+      <use href="#glint" transform="translate(13.4 31.7) scale(1.095)" opacity="0.059"/>
+      <use href="#glint" transform="translate(22.55 31.7) scale(1.464)" opacity="0.14"/>
+      <use href="#glint" transform="translate(31.7 31.7) scale(1.78)" opacity="0.208"/>
+      <use href="#glint" transform="translate(40.85 31.7) scale(1.988)" opacity="0.254"/>
+      <use href="#glint" transform="translate(50 31.7) scale(2.06)" opacity="0.269"/>
+      <use href="#glint" transform="translate(59.15 31.7) scale(1.988)" opacity="0.254"/>
+      <use href="#glint" transform="translate(68.3 31.7) scale(1.78)" opacity="0.208"/>
+      <use href="#glint" transform="translate(77.45 31.7) scale(1.464)" opacity="0.14"/>
+      <use href="#glint" transform="translate(86.6 31.7) scale(1.095)" opacity="0.059"/>
+      <use href="#glint" transform="translate(4.25 40.85) scale(0.873)" opacity="0.011"/>
+      <use href="#glint" transform="translate(13.4 40.85) scale(1.241)" opacity="0.091"/>
+      <use href="#glint" transform="translate(22.55 40.85) scale(1.649)" opacity="0.18"/>
+      <use href="#glint" transform="translate(31.7 40.85) scale(1.988)" opacity="0.254"/>
+      <use href="#glint" transform="translate(40.85 40.85) scale(2.208)" opacity="0.302"/>
+      <use href="#glint" transform="translate(50 40.85) scale(2.284)" opacity="0.318"/>
+      <use href="#glint" transform="translate(59.15 40.85) scale(2.208)" opacity="0.302"/>
+      <use href="#glint" transform="translate(68.3 40.85) scale(1.988)" opacity="0.254"/>
+      <use href="#glint" transform="translate(77.45 40.85) scale(1.649)" opacity="0.18"/>
+      <use href="#glint" transform="translate(86.6 40.85) scale(1.241)" opacity="0.091"/>
+      <use href="#glint" transform="translate(95.75 40.85) scale(0.873)" opacity="0.011"/>
+      <use href="#glint" transform="translate(4.25 50) scale(0.902)" opacity="0.017"/>
+      <use href="#glint" transform="translate(13.4 50) scale(1.294)" opacity="0.103"/>
+      <use href="#glint" transform="translate(22.55 50) scale(1.714)" opacity="0.194"/>
+      <use href="#glint" transform="translate(31.7 50) scale(2.06)" opacity="0.269"/>
+      <use href="#glint" transform="translate(40.85 50) scale(2.284)" opacity="0.318"/>
+      <use href="#glint" transform="translate(50 50) scale(2.361)" opacity="0.335"/>
+      <use href="#glint" transform="translate(59.15 50) scale(2.284)" opacity="0.318"/>
+      <use href="#glint" transform="translate(68.3 50) scale(2.06)" opacity="0.269"/>
+      <use href="#glint" transform="translate(77.45 50) scale(1.714)" opacity="0.194"/>
+      <use href="#glint" transform="translate(86.6 50) scale(1.294)" opacity="0.103"/>
+      <use href="#glint" transform="translate(95.75 50) scale(0.902)" opacity="0.017"/>
+      <use href="#glint" transform="translate(4.25 59.15) scale(0.873)" opacity="0.011"/>
+      <use href="#glint" transform="translate(13.4 59.15) scale(1.241)" opacity="0.091"/>
+      <use href="#glint" transform="translate(22.55 59.15) scale(1.649)" opacity="0.18"/>
+      <use href="#glint" transform="translate(31.7 59.15) scale(1.988)" opacity="0.254"/>
+      <use href="#glint" transform="translate(40.85 59.15) scale(2.208)" opacity="0.302"/>
+      <use href="#glint" transform="translate(50 59.15) scale(2.284)" opacity="0.318"/>
+      <use href="#glint" transform="translate(59.15 59.15) scale(2.208)" opacity="0.302"/>
+      <use href="#glint" transform="translate(68.3 59.15) scale(1.988)" opacity="0.254"/>
+      <use href="#glint" transform="translate(77.45 59.15) scale(1.649)" opacity="0.18"/>
+      <use href="#glint" transform="translate(86.6 59.15) scale(1.241)" opacity="0.091"/>
+      <use href="#glint" transform="translate(95.75 59.15) scale(0.873)" opacity="0.011"/>
+      <use href="#glint" transform="translate(13.4 68.3) scale(1.095)" opacity="0.059"/>
+      <use href="#glint" transform="translate(22.55 68.3) scale(1.464)" opacity="0.14"/>
+      <use href="#glint" transform="translate(31.7 68.3) scale(1.78)" opacity="0.208"/>
+      <use href="#glint" transform="translate(40.85 68.3) scale(1.988)" opacity="0.254"/>
+      <use href="#glint" transform="translate(50 68.3) scale(2.06)" opacity="0.269"/>
+      <use href="#glint" transform="translate(59.15 68.3) scale(1.988)" opacity="0.254"/>
+      <use href="#glint" transform="translate(68.3 68.3) scale(1.78)" opacity="0.208"/>
+      <use href="#glint" transform="translate(77.45 68.3) scale(1.464)" opacity="0.14"/>
+      <use href="#glint" transform="translate(86.6 68.3) scale(1.095)" opacity="0.059"/>
+      <use href="#glint" transform="translate(13.4 77.45) scale(0.902)" opacity="0.017"/>
+      <use href="#glint" transform="translate(22.55 77.45) scale(1.19)" opacity="0.08"/>
+      <use href="#glint" transform="translate(31.7 77.45) scale(1.464)" opacity="0.14"/>
+      <use href="#glint" transform="translate(40.85 77.45) scale(1.649)" opacity="0.18"/>
+      <use href="#glint" transform="translate(50 77.45) scale(1.714)" opacity="0.194"/>
+      <use href="#glint" transform="translate(59.15 77.45) scale(1.649)" opacity="0.18"/>
+      <use href="#glint" transform="translate(68.3 77.45) scale(1.464)" opacity="0.14"/>
+      <use href="#glint" transform="translate(77.45 77.45) scale(1.19)" opacity="0.08"/>
+      <use href="#glint" transform="translate(86.6 77.45) scale(0.902)" opacity="0.017"/>
+      <use href="#glint" transform="translate(22.55 86.6) scale(0.902)" opacity="0.017"/>
+      <use href="#glint" transform="translate(31.7 86.6) scale(1.095)" opacity="0.059"/>
+      <use href="#glint" transform="translate(40.85 86.6) scale(1.241)" opacity="0.091"/>
+      <use href="#glint" transform="translate(50 86.6) scale(1.294)" opacity="0.103"/>
+      <use href="#glint" transform="translate(59.15 86.6) scale(1.241)" opacity="0.091"/>
+      <use href="#glint" transform="translate(68.3 86.6) scale(1.095)" opacity="0.059"/>
+      <use href="#glint" transform="translate(77.45 86.6) scale(0.902)" opacity="0.017"/>
+      <use href="#glint" transform="translate(40.85 95.75) scale(0.873)" opacity="0.011"/>
+      <use href="#glint" transform="translate(50 95.75) scale(0.902)" opacity="0.017"/>
+      <use href="#glint" transform="translate(59.15 95.75) scale(0.873)" opacity="0.011"/>
+    </g>
+    <path d="M16 68H24A27.7778 27.7778 0 0 0 50 50A27.7778 27.7778 0 0 1 76 32H84" stroke="#fff" stroke-width="13" fill="none"/>
+    <path fill="#fff" d="M16 55.5H24A15.2778 15.2778 0 0 0 38.3 45.6A40.2778 40.2778 0 0 1 66 20.7611C30 15.7611 37 42.5 16 42.5Z"/>
+    <path fill="#fff" transform="rotate(180 50 50)" d="M16 55.5H24A15.2778 15.2778 0 0 0 38.3 45.6A40.2778 40.2778 0 0 1 66 20.7611C30 15.7611 37 42.5 16 42.5Z"/>
+  </g>
+  <rect x=".3" y=".3" width="99.4" height="99.4" rx="21.7" fill="none" stroke="#fff" stroke-opacity=".16" stroke-width=".6"/>
 </svg>

@@ -1,16 +1,8 @@
-<p align="center"><img src="./icon.svg" width="68" alt=""></p>
+![DSH 上下文路由按需加载工具，查股价时从六个示例工具中选出行情，追问导出 Excel 时保留行情并补上表格。](docs/overview-zh.png)
 
-# DSH Context Router · 上下文路由
+[English](README.en.md) · [安装](#安装) · [使用与校准](docs/usage.md) · [基准与限制](docs/benchmarks.md) · [MIT](LICENSE)
 
-[English](README.en.md) · [使用与校准](docs/usage.md) · [基准与限制](docs/benchmarks.md) · [MIT](LICENSE)
-
-**DeepSeek Harness 非官方社区插件，由 Wong-SiuMing 独立维护。**
-
-让 DSH 在每一步只声明当前任务可能用到的第三方工具、MCP 服务和技能摘要。支持标准模式和 PTC。规则在本地运行，不为筛选额外请求模型。
-
-![上下文路由标准模式面板，使用演示数据](docs/standard.png)
-
-*截图由插件实际面板组件渲染，使用虚构的服务、模型与示例计数。*
+适用于 DeepSeek Harness 标准和 PTC 模式。筛选在本地完成，保留 PTC 固定内置工具，无需额外调用模型。
 
 ## 从查资料到做表格
 
@@ -64,6 +56,10 @@ dsh plugin --profile router-demo add ./dsh-context-router-0.14.0.tgz
 
 ## 预计节省与实际输入
 
+![上下文路由标准模式面板，使用演示数据](docs/standard.png)
+
+*截图由插件实际面板组件渲染，使用虚构的服务、模型与示例计数。*
+
 当前输入来自 DSH 返回的用量，包含历史消息和缓存读写。预计节省来自工具声明、技能目录和插件说明的变化。它是估算值，不能直接当作账单差额。旧步骤缺少记录会显示 “—”。
 
 ![标准模式和 PTC 的历史输入用量对照](docs/benchmark.svg)
@@ -88,3 +84,5 @@ npm pack --dry-run --ignore-scripts
 ```
 
 [隔离测试与贡献指南](docs/usage.md#development) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [许可与来源](docs/benchmarks.md#credits)
+
+DeepSeek Harness 非官方社区插件，由 Wong-SiuMing 独立维护。

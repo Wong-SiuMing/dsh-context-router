@@ -243,6 +243,86 @@ window.__ModuleLoader__.load({
         "details": "Open advanced observations"
       }
     }
+    // The DSH web client runs separately from the package files. Embed the icon once.
+    const starField = []
+    for (let y=-5; y<=5; y++) for (let x=-5; x<=5; x++) {
+      const step=9.15, radius=Math.hypot(x,y)*step/49
+      const strength=Math.max(0,1-radius*radius)**1.45
+      if (strength*.335 < .004) continue
+      const round=n=>Number(n.toFixed(3))
+      const size=round(step*(.09+.168*strength))
+      starField.push(`<use href="#glint" transform="translate(${round(50+step*x)} ${round(50+step*y)}) scale(${size})" opacity="${round(.335*strength)}"/>`)
+    }
+    const iconURL="data:image/svg+xml,"+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="128" height="128" aria-label="DSH Context Router" role="img">
+      <defs>
+        <clipPath id="mask">
+          <rect width="100" height="100" rx="22"/>
+        </clipPath>
+      </defs>
+      <g clip-path="url(#mask)">
+        <defs>
+          <linearGradient id="v" x2="0" y2="1">
+            <stop stop-color="#060924"/>
+            <stop offset=".29" stop-color="#0C0A32"/>
+            <stop offset=".5" stop-color="#1C0F5F"/>
+            <stop offset=".72" stop-color="#2D18B8"/>
+            <stop offset=".9" stop-color="#3445F0"/>
+            <stop offset="1" stop-color="#498BFC"/>
+          </linearGradient>
+          <radialGradient id="a" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(105 36) rotate(-31) scale(63 37)">
+            <stop offset="0" stop-color="#AD37F3" stop-opacity="0.76"/>
+            <stop offset="0.37" stop-color="#8A2CCE" stop-opacity="0.65"/>
+            <stop offset="0.77" stop-color="#631CC2" stop-opacity="0.18"/>
+            <stop offset="1" stop-color="#501A9C" stop-opacity="0"/>
+          </radialGradient>
+          <radialGradient id="b" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(32 78) rotate(-15) scale(53 42)">
+            <stop offset="0" stop-color="#4239FF" stop-opacity="0.7"/>
+            <stop offset="0.62" stop-color="#3821CA" stop-opacity="0.38"/>
+            <stop offset="1" stop-color="#1E0C92" stop-opacity="0"/>
+          </radialGradient>
+          <radialGradient id="f" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(20 114) rotate(-23) scale(46 44)">
+            <stop offset="0" stop-color="#7AE4FF" stop-opacity="0.7"/>
+            <stop offset="0.58" stop-color="#3E9FFF" stop-opacity="0.56"/>
+            <stop offset="1" stop-color="#438DFF" stop-opacity="0"/>
+          </radialGradient>
+          <radialGradient id="c" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(75 106) rotate(-31) scale(92 55)">
+            <stop offset="0" stop-color="#81EBFF"/>
+            <stop offset="0.4" stop-color="#49AAFF" stop-opacity="0.97"/>
+            <stop offset="0.72" stop-color="#4384FF" stop-opacity="0.68"/>
+            <stop offset="1" stop-color="#4165FC" stop-opacity="0"/>
+          </radialGradient>
+          <radialGradient id="d" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(80 119) rotate(-36) scale(93 55)">
+            <stop offset="0" stop-color="#CCF6FF"/>
+            <stop offset="0.32" stop-color="#8EDEFF" stop-opacity="0.97"/>
+            <stop offset="0.63" stop-color="#63C9FF" stop-opacity="0.71"/>
+            <stop offset="1" stop-color="#487BFF" stop-opacity="0"/>
+          </radialGradient>
+          <radialGradient id="e" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(80 122) rotate(-26) scale(82 52)">
+            <stop offset="0" stop-color="#F7F8FF"/>
+            <stop offset="0.34" stop-color="#EAF5FF" stop-opacity="0.98"/>
+            <stop offset="0.69" stop-color="#D7F2FF" stop-opacity="0.75"/>
+            <stop offset="1" stop-color="#CAF5FF" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <rect width="100" height="100" fill="url(#v)"/>
+        <rect width="100" height="100" fill="url(#a)"/>
+        <rect width="100" height="100" fill="url(#b)"/>
+        <rect width="100" height="100" fill="url(#f)"/>
+        <rect width="100" height="100" fill="url(#c)"/>
+        <rect width="100" height="100" fill="url(#d)"/>
+        <rect width="100" height="100" fill="url(#e)"/>
+        <g id="starlight" fill="#fff">
+          <defs>
+            <path id="glint" d="M0-1Q.14-.14 1 0Q.14.14 0 1Q-.14.14-1 0Q-.14-.14 0-1Z"/>
+          </defs>
+        ${starField.join("")}
+        </g>
+        <path d="M16 68H24A27.7778 27.7778 0 0 0 50 50A27.7778 27.7778 0 0 1 76 32H84" stroke="#fff" stroke-width="13" fill="none"/>
+        <path fill="#fff" d="M16 55.5H24A15.2778 15.2778 0 0 0 38.3 45.6A40.2778 40.2778 0 0 1 66 20.7611C30 15.7611 37 42.5 16 42.5Z"/>
+        <path fill="#fff" transform="rotate(180 50 50)" d="M16 55.5H24A15.2778 15.2778 0 0 0 38.3 45.6A40.2778 40.2778 0 0 1 66 20.7611C30 15.7611 37 42.5 16 42.5Z"/>
+      </g>
+      <rect x=".3" y=".3" width="99.4" height="99.4" rx="21.7" fill="none" stroke="#fff" stroke-opacity=".16" stroke-width=".6"/>
+    </svg>`)
     const muted = {color:"var(--dsw-alias-label-tertiary)"}
     const row = {display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}
     const ctrl = {color:"inherit",background:"transparent",font:"inherit",border:"1px solid var(--dsw-alias-border-l1)",borderRadius:6,padding:"5px 8px",maxWidth:"100%"}
@@ -254,12 +334,7 @@ window.__ModuleLoader__.load({
       if (!v) return null
       return h("section",{style:{height:"100%",boxSizing:"border-box",padding:"18px clamp(14px,3vw,32px) 28px",fontSize:13,lineHeight:1.6,overflow:"auto",overflowWrap:"anywhere",color:"var(--dsw-alias-label-primary)"}},
         h("header",{style:{display:"flex",alignItems:"baseline",gap:10,flexWrap:"wrap",paddingBottom:12,borderBottom:"1px solid var(--dsw-alias-border-l1)"}},
-          h("svg",{viewBox:"0 0 48 48",width:32,height:32,style:{alignSelf:"center"},"aria-hidden":true},
-            h("rect",{width:48,height:48,rx:13,fill:"#103b40"}),
-            h("path",{d:"M11 24h6c8 0 7-12 15-12h5M17 24c8 0 7 12 15 12h5",stroke:"#58e3c6",strokeWidth:3.8,fill:"none"}),
-            h("path",{d:"M17 24h19",stroke:"#8baeb5",strokeWidth:3.8}),
-            h("circle",{cx:11,cy:24,r:5.2,fill:"white"}),
-            [12,24,36].map(cy=>h("circle",{key:cy,cx:36,cy,r:4,fill:cy===24?"#c6d6df":"#65f2ca"}))),
+          h("img",{src:iconURL,width:32,height:32,alt:"",style:{alignSelf:"center",flexShrink:0}}),
           h("strong",{style:{fontSize:17}},t("title")),
           h("span",{style:muted},"v0.14.0"),
           h("span",{style:{...muted,marginInlineStart:"auto"}},[v.provider,v.model].filter(Boolean).join(" / ") || t("unknown")," · ",t(v.mode)," · ",t(v.routeState))),

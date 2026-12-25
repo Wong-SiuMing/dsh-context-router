@@ -27,6 +27,8 @@
     "LICENSE",
     "docs/benchmarks.md",
     "docs/usage.md",
+    "docs/overview-zh.png",
+    "docs/overview-en.png",
     "docs/standard.png",
     "docs/ptc.png",
     "docs/benchmark.svg"

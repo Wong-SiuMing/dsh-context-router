@@ -1,16 +1,8 @@
-<p align="center"><img src="./icon.svg" width="68" alt=""></p>
+![DSH Context Router filters six sample tools down to Quotes for a stock price request, then adds Sheets for an Excel follow-up.](docs/overview-en.png)
 
-# DSH Context Router
+[简体中文](README.md) · [Install](#install) · [Usage and calibration](docs/usage.md) · [Benchmarks](docs/benchmarks.md) · [MIT](LICENSE)
 
-[简体中文](README.md) · [Usage and calibration](docs/usage.md) · [Benchmarks](docs/benchmarks.md) · [MIT](LICENSE)
-
-**An unofficial community plugin for DeepSeek Harness, maintained by Wong-SiuMing.**
-
-Route third-party tools, MCP servers and skill summaries to each request in Standard and PTC modes. The router runs locally without an extra model call.
-
-![PTC inspector rendered with example data](docs/ptc.png)
-
-*This is the plugin's React view with a fictional provider, model and sample counts.*
+A DeepSeek Harness plugin for Standard and PTC modes. It filters tools locally, keeps PTC built-ins and makes no extra model calls.
 
 ## What happens during a conversation?
 
@@ -62,6 +54,10 @@ Both requests must finish without tool calls. If omitted tools and skills total 
 
 ## Reading the panel
 
+![PTC inspector rendered with example data](docs/ptc.png)
+
+*This is the plugin's React view with a fictional provider, model and sample counts.*
+
 Provider input includes history and cache activity. Estimated savings cover omitted declarations, newly sent skill summaries and optional guidance. Treat this as an estimate of tokens saved, separate from billing. Missing records show a dash.
 
 ![Historical paired input token totals in both modes](docs/benchmark.svg)
@@ -84,3 +80,5 @@ npm pack --dry-run --ignore-scripts
 ```
 
 [Host tests and contributions](docs/usage.md#development) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Credits](docs/benchmarks.md#credits)
+
+An unofficial DeepSeek Harness community plugin maintained by Wong-SiuMing.
