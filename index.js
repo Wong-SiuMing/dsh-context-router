@@ -1,4 +1,5 @@
 import {mountRouting} from "./live.js"
+import {localCalibration} from "./calibration.js"
 import { createRequire } from "node:module"
 import { init, reduceRuntime, runtimeView } from "./projection.js"
 export const name = "dsh-context-router"
@@ -14,7 +15,7 @@ function estimateMeter(ctx) {
     const system=text=>estimateSystemMessage({content:[{type:"text",text}]})
     const emptySdk=system(renderToolsSdk([]))
     return {
-      system, message:estimateMessage,
+      system, message:estimateMessage,declared:tools=>estimateToolsTokens({tools}),
       tools(hidden,ptc) {
         const schemas=hidden.map(t=>projectToolSchema(t,false))
         // Only the two SDK member lists change. Subtract the fixed wrapper once.
@@ -35,8 +36,11 @@ export async function apply(ctx,config={}) {
   const profiles=z.array(z.object({
     provider:z.string().min(1),model:z.string().min(1),native:samples,ptc:samples
   })).max(64).safeParse(config?.calibration)
-  const view=profiles.success && profiles.data.length
-    ? state=>runtimeView(state,profiles.data) : runtimeView
+  const meter=estimateMeter(ctx)
+  const auto=meter && config?.autoCalibration!==false
+    ? await localCalibration(ctx.get?.("profileContext")?.dir,meter) : null
+  const view=auto || (profiles.success && profiles.data.length)
+    ? state=>runtimeView(state,profiles.success?profiles.data:[],auto) : runtimeView
   const n = z.number().nonnegative().nullable(), str = z.string(), b = z.boolean()
   const entry = z.object({name:str,kind:str,groups:z.array(str),chars:n})
   const totals = z.object({hits:n,used:n,evaluated:n,skipped:n,changes:n,inputTokens:n.optional(),readTokens:n.optional()})
@@ -48,10 +52,11 @@ export async function apply(ctx,config={}) {
     anchor:lock,staged:lock,actual:z.array(str),learned:z.array(str),pending:z.array(z.object({id:str,time:n})),recent:z.array(z.array(str)),project:z.array(str),
     intent:z.object({groups:z.array(str),exact:z.array(str),focus:z.array(str),plain:b,file:b.optional(),deepResearch:b.optional(),linked:b,offline:b}),route:z.object({provider:str,model:str}).nullable(),
     tools:z.array(entry),sdk:z.array(entry).nullable(),skills:z.array(entry)})
-  const calibration=z.object({samples:n,confidence:z.enum(["low","medium"]),lower:n.optional(),upper:n.optional()})
+  const calibration=z.object({samples:n,confidence:z.enum(["low","medium"]),lower:n.optional(),upper:n.optional(),
+    source:z.enum(["auto","learning"]).optional()})
   const viewSchema = z.object({...times,calibration:calibration.optional(),inputTotal:n,untracked:b,routeState:str,provider:str.nullable(),model:str.nullable(),mode:str,
     tools:n,skills:n,items:z.array(entry.extend({used:b}))})
   await ctx.sessionProjections.register({key:"dshContextRouter",stateVersion:9,stateSchema,init,apply:reduceRuntime,
     wire:{summary:false,viewSchema,view}})
-  mountRouting(ctx,estimateMeter(ctx))
+  mountRouting(ctx,meter,auto)
 }

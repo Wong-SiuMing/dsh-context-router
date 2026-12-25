@@ -88,6 +88,7 @@ async function verifyRoot(ptc) {
   const events=(type,data)=>{const e={type,data,seq:log.length};log.push(e);agent.session.append([e]);agent.session.surface.nodes.push(e.seq);c.emit("session/event",agent.session,e);return e}
   const start=turn=>events("turn/start",{turn})
   const end=turn=>events("turn/end",{turn})
+  let calibrationInput
   async function step(turn,step,text,exercise){
     const messages=text?[createUserMessage({source:{kind:"user"},content:[{type:"text",text}]})]:[]
     for(const message of messages)dispatch.emit("agent/inbox/claimed",{turn,message})
@@ -102,8 +103,18 @@ async function verifyRoot(ptc) {
     const stats=pluginStats(trigger)
     const snapshot=d.messages.find(m=>m.source.kind==="skill-catalog")?.source.routerStep
     if(snapshot) assert.equal(snapshot.estimatedSaved,stats.estimatedSaved)
+    if(calibrationInput && ptc) {
+      const {message}=sdk(assembly.sections.find(s=>s.name==="tools:sdk").text).data
+      events("system/message",{message:createMessage({role:"system",...message})})
+    }
     for(const m of d.messages)events("user/message",m)
-    if(turn===1 && step===1) {
+    if(calibrationInput) {
+      const tools=toolStep.declarations.map(t=>mod("dsh-tools").projectToolSchema(t,false))
+      events("request/header",{header:{config:selection,tools}})
+      events("request/context",{...selection,contextWindow:65536})
+      const message=createAssistantMessage({source:{kind:"model",...selection},content:[{type:"text",text:"OK"}]})
+      events("assistant/message",{turn,step,message,usage:{inputTokens:calibrationInput,outputTokens:1}})
+    } else if(turn===1 && step===1) {
       events("request/header",header(selection.provider,selection.model,ptc?["run_code"]:entries).data)
       const value=data=>c.sessionProjections.getProjections(data).values.dshContextRouter.routing.estimatedSaved
       assert.equal(value(agent.session),stats.estimatedSaved)
@@ -317,6 +328,33 @@ async function verifyRoot(ptc) {
   assert.equal(compacted.entries.length,all.length+2)
   assert.equal(compacted.skills.length,skills.length)
   end(85)
+  {
+    // Fresh sessions, real host declarations and SDK, synthetic usage. No network.
+    const cold=async(text,input)=>{
+      log.length=0
+      agent.session=new ArraySessionData({header:mod("dsh-session").buildSessionHeader("cold-"+(++id),{}),inheritedEventCount:0,events:[]},c.sessionData)
+      agent.session.surface={nodes:[]}
+      calibrationInput=input
+      start(1)
+      const {stats}=await step(1,1,text)
+      end(1)
+      const view=c.sessionProjections.getProjections(agent.session).values.dshContextRouter
+      return {stats,cal:view.calibration,value:view.routing.estimatedSaved}
+    }
+    let id=0
+    const full=await cold("全量，请只回复 OK。",5000)
+    assert.equal(full.stats.estimatedSaved,0)
+    const cut=await cold("翻译成英文：春天来了。",4500)
+    assert(cut.stats.estimatedSaved>=128,JSON.stringify(cut))
+    const calibrated=await cold("Translate into English: 春天来了。",4500)
+    assert.equal(calibrated.cal?.source,"auto",JSON.stringify({ptc,full,cut,calibrated}))
+    assert.equal(calibrated.value,500)
+    assert.equal(calibrated.cal.confidence,"low")
+    assert.equal((await cold("All tools. Reply only OK.",5000)).stats.estimatedSaved,0)
+    const second=await cold("翻译成英文：春天来了。",4500)
+    assert.equal(second.cal.samples,2)
+    assert.equal(second.cal.confidence,"medium")
+  }
   await fiber.dispose();await scope.dispose();await c.fiber.dispose()
   return {mode:ptc?"ptc":"native",pinned:true,restored:true,duplicates:0,estimated:[a.stats.estimatedSaved,b.stats.estimatedSaved,expanded.stats.estimatedSaved]}
 }

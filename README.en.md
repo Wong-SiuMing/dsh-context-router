@@ -43,9 +43,26 @@ Open a conversation in that profile, send a message and select **Context router 
 
 To uninstall, run `dsh plugin --profile router-demo remove dsh-context-router`.
 
+## Automatic calibration for the active model
+
+**Enabled by default.** No model mapping, credentials or coefficients are required. The plugin identifies the provider and model from DSH requests and responses. Standard and PTC learn separately. Switching models selects the matching samples automatically. Calibration only adjusts the displayed estimate. It never changes routing or sends extra requests.
+
+“Learning locally, using DSH estimate” means no comparable pair is available. The plugin matches first requests from fresh conversations within an hour in the same running instance. If you never use the full catalog, the panel keeps the DSH estimate.
+
+**Optional quick check.** Keep the same profile, model, mode, working directory and registry. Send each prompt as the first message in a separate empty conversation. Normal provider charges apply.
+
+1. Full catalog — `All tools. Reply only OK.`
+2. Filtered — `Translate into English: 春天来了。`
+
+Both requests must finish without tool calls. If omitted tools and skills total at least 128 estimated tokens and the requests are otherwise comparable, the next similar request shows “Auto-calibrated locally” and a sample count. **One match adjusts the estimate at low confidence.** Moderate confidence requires at least two consistent matches. Each mode needs its own samples. See [matching rules, opt-out and reset](docs/usage.md).
+
+### Instructions to give an AI installer
+
+> Install and load the plugin in my selected DSH profile using this README. Preserve the provider, model, mode and tool permissions. Leave automatic calibration enabled. Do not import example coefficients or read or display credentials. Check the model, mode, calibration source and match count on the panel. Only with my approval to send test requests, run the two prompts above in separate new conversations. Report “waiting for samples” if no match is available.
+
 ## Reading the panel
 
-Provider input includes history and cache activity. Estimated savings cover omitted declarations, newly sent skill summaries and optional guidance. The default estimate uses DSH's meter. A local profile may supply matched pairs for calibration. Missing records show a dash.
+Provider input includes history and cache activity. Estimated savings cover omitted declarations, newly sent skill summaries and optional guidance. Treat this as an estimate of tokens saved, separate from billing. Missing records show a dash.
 
 ![Historical paired input token totals in both modes](docs/benchmark.svg)
 
@@ -53,7 +70,7 @@ The chart summarizes three cold-start comparisons per mode from an earlier build
 
 ## Data and permissions
 
-The router reads visible session context and agent registrations. It temporarily narrows declarations, respects existing permissions and never runs a requested tool on the user's behalf. It sends no telemetry. DSH and your provider still handle requests under their own settings. DSH may retain catalogs, declarations and counters with a session. Redact private names and paths before sharing diagnostics.
+The router reads visible session context and agent registrations. It temporarily narrows declarations, respects existing permissions and never runs a requested tool on the user's behalf. It sends no telemetry. The local calibration cache holds a hash of the provider, model and mode, timestamps and numeric counters. Samples expire after 30 days. DSH and your provider still handle requests under their own settings. DSH may retain catalogs, declarations and counters with a session. Redact private names and paths before sharing diagnostics.
 
 If a capability is missing, name it explicitly or ask the model to use `context_router_expand`. See [usage and recovery](docs/usage.md).
 

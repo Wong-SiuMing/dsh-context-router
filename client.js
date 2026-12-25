@@ -94,6 +94,8 @@ window.__ModuleLoader__.load({
         "estimateMedium": "可信度中等",
         "estimateLow": "可信度低",
         "estimateBase": "DSH 粗估",
+        "estimateLearning": "自动校准中，暂用 DSH 粗估",
+        "estimateAuto": "本机自动校准",
         "toolBasis": "工具粗估（tokens）",
         "skillBasis": "技能目录粗估（tokens）",
         "estimatePairs": "组相近对照",
@@ -211,6 +213,8 @@ window.__ModuleLoader__.load({
         "estimateMedium": "Moderate confidence",
         "estimateLow": "Low confidence",
         "estimateBase": "DSH estimate",
+        "estimateLearning": "Learning locally, using DSH estimate",
+        "estimateAuto": "Auto-calibrated locally",
         "toolBasis": "Tool estimate (tokens)",
         "skillBasis": "Skill estimate (tokens)",
         "estimatePairs": "matched comparisons",
@@ -274,7 +278,8 @@ window.__ModuleLoader__.load({
       const amount=range ? num(cal.lower)+"–"+num(cal.upper) : num(saved)
       const quality=saved>0 && cal && [
         t(cal.confidence==="medium"?"estimateMedium":"estimateLow"),
-        cal.samples ? num(cal.samples)+" "+t("estimatePairs") : t("estimateBase"),
+        cal.source==="auto" && t("estimateAuto"),
+        cal.samples ? num(cal.samples)+" "+t("estimatePairs") : t(cal.source==="learning"?"estimateLearning":"estimateBase"),
         range && t("estimateRange")
       ].filter(Boolean).join(" · ")
       const border="1px solid var(--dsw-alias-border-l1)"

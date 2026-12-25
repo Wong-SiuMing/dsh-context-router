@@ -147,20 +147,21 @@ const validBasis=b=>(b?.mode==="native" || b?.mode==="ptc") && number(b.tools)!=
 // Only compare similarly sized declarations. Zero must match zero, so a
 // repeated step never borrows the cost of publishing a new skill catalog.
 const nearby=(a,b)=>Math.min(a,b)>=0.7*Math.max(a,b)
-function estimateView(s,mode,observations) {
+function estimateView(s,mode,observations,auto) {
   const r=s.routing
   if(!r) return {routing:null}
   if(!s.route || s.conflict || s.interrupted || s.fault || (r.basis && r.basis.mode!==mode))
     return {routing:{...r,estimatedSaved:null}}
   if(!r.estimatedSaved) return {routing:r}
-  const fallback={routing:r,calibration:{samples:0,confidence:"low"}}
+  const fallback={routing:r,calibration:{samples:0,confidence:"low",...(auto?{source:"learning"}:{})}}
   const b=r.basis
   if(!validBasis(b) || b.tools+b.skills>r.estimatedSaved) return fallback
   const sample=observations.find(x=>x.provider===s.route.provider && x.model===s.route.model)
-  if(!sample) return fallback
-  const rates=(sample[mode]??[]).filter(([removed,mcp,tools,skills])=>
+  const matching=rows=>rows.filter(([removed,mcp,tools,skills])=>
     nearby(r.removed,removed) && nearby(r.mcp,mcp) && nearby(b.tools,tools) && nearby(b.skills,skills)
   ).map(([,,tools,skills,saved])=>saved/(tools+skills)).sort((a,b)=>a-b)
+  const manual=matching(sample?.[mode]??[])
+  const rates=manual.length?manual:matching(auto?.samples(s.route,mode)??[])
   if(!rates.length) return fallback
   // Leave optional instruction text at the host estimate. Never scale history,
   // cache, usage counters or a previously calibrated view.
@@ -169,18 +170,19 @@ function estimateView(s,mode,observations) {
   const n=rates.length, median=(rates[(n-1)>>1]+rates[n>>1])/2
   const spread=rates[n-1]>rates[0]*1.2
   const calibration={samples:n,confidence:n>=2 && !spread && extra<=base/10?"medium":"low"}
+  if(!manual.length) calibration.source="auto"
   if(spread) {calibration.lower=project(rates[0]);calibration.upper=project(rates[n-1])}
   return {routing:{...r,estimatedSaved:project(median)},calibration}
 }
 
-export function runtimeView(s,observations=[]) {
+export function runtimeView(s,observations=[],auto=null) {
   const ptc=s.tools.some(t=>t.name==="run_code")
   const mode=!s.route?"unknown":ptc?"ptc":s.tools.length?"native":"none"
   const tools=[...s.tools.filter(t=>t.name!=="run_code"),...(ptc?s.sdk??[]:[])]
   const skills=tools.some(t=>t.name==="skill")?s.skills:[]
   const used=new Set(s.actual)
   const items=[...tools,...skills].map(x=>({...x,used:used.has(x.kind+":"+x.name)}))
-  return {...estimateView(s,mode,observations),skillTotal:s.skillTotal,provider:s.route?.provider??null,model:s.route?.model??null,
+  return {...estimateView(s,mode,observations,auto),skillTotal:s.skillTotal,provider:s.route?.provider??null,model:s.route?.model??null,
     window:s.conflict||s.fault?null:s.window,mode,tools:ptc&&!s.sdk?null:tools.length,skills:skills.length,items,
     untracked:used.has("unknown"),lastMiss:null,totals:s.totals,confirmed:s.confirmed&&!s.conflict,
     routeState:s.interrupted?"interrupted":s.conflict?"conflict":s.confirmed?"confirmed":s.carried?"carried":"pending",

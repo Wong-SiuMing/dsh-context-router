@@ -190,6 +190,7 @@ function capture(r,text="") {
     const root=tools.getAll(agent)
     const ptc=root.length===1 && root[0]?.name==="run_code"
     if (!ptc && root.some(t=>t.name==="run_code")) return
+    r.estimateMode=ptc?"ptc":"native"
     const source=ptc ? tools.registrations : tools
     const before=source.getAll(agent)
     if (before.some(x=>!x?.name || typeof x.description!=="string") || new Set(before.map(x=>x.name)).size!==before.length) return
@@ -211,7 +212,6 @@ function capture(r,text="") {
     r.removed=hidden.length
     r.mcp=hidden.filter(x=>serverOf(x.name) || resources.has(x.name)).length
     if(hidden.length) {
-      r.estimateMode=ptc?"ptc":"native"
       r.toolEstimate=estimate(r,m=>m.tools(hidden,ptc))
     }
   } catch { r.plan=null;release(r) }
@@ -309,7 +309,7 @@ function counts(r) {
   if(r.catalog?.length) stats.catalogSize=r.catalog.length
   if(r.meter && !r.skip && parts.every(Number.isSafeInteger)) {
     stats.estimatedSaved=parts.reduce((a,b)=>a+b,0)
-    if(r.estimateMode) stats.basis={mode:r.estimateMode,tools:r.toolEstimate,skills:r.skillEstimate}
+    if(r.estimateMode && (r.toolEstimate || r.skillEstimate)) stats.basis={mode:r.estimateMode,tools:r.toolEstimate,skills:r.skillEstimate}
   }
   return stats
 }
@@ -422,7 +422,7 @@ function remember(r) {
   return {domain:r.domain,tools:[...r.tools],skills:[...r.skills],extra:new Set(r.extra)}
 }
 
-export function mountRouting(ctx,meter) {
+export function mountRouting(ctx,meter,auto) {
   const sessions=new Map(), previous=new WeakMap()
   const end=r=>{
     if(!r) return
@@ -493,7 +493,12 @@ export function mountRouting(ctx,meter) {
     if (!r) return
     try {notice(r,event)} catch { /* malformed optional hint */ }
     if (event.type==="step/start") metricsByStep.set(event,counts(r))
-    if (event.type==="step/end") { r.claims=0; capture(r) }
+    if (event.type==="step/end") {
+      if(auto && !r.skip && !r.expanded && r.claims===1) {
+        try {auto.observe(session,event,counts(r),r.plan?.deny,r.catalog)} catch { /* optional measurement */ }
+      }
+      r.claims=0; capture(r)
+    }
     if (event.type==="turn/end" || event.type==="turn/start") end(r)
   },{prepend:true})
   for(const name of ["agent/disposed","agent/error","agent/turn-stopping"]) ctx.on(name,({agent})=>end(current(agent)))

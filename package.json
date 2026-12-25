@@ -13,6 +13,7 @@
   },
   "files": [
     "index.js",
+    "calibration.js",
     "router.js",
     "projection.js",
     "live.js",
@@ -34,7 +35,7 @@
     "zod": "4.6.6"
   },
   "scripts": {
-    "test": "node --check client.js && node --check catalog-filter.js && node --test test/router.test.js test/experiment.test.js test/budget.test.js test/stable.test.js test/v5.test.js test/live.test.js test/catalog-filter.test.js test/four-layer.test.js",
+    "test": "node --check client.js && node --check catalog-filter.js && node --test test/router.test.js test/experiment.test.js test/budget.test.js test/stable.test.js test/v5.test.js test/live.test.js test/catalog-filter.test.js test/four-layer.test.js test/calibration.test.js",
     "bench": "node test/bench.js",
     "test:host": "node test/desktop.cjs",
     "market:index": "node test/market-index.js"

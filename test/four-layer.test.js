@@ -56,6 +56,10 @@ test("advanced panel labels and filters reflect records in both languages",async
     assert(render().includes(labels[lang].estimatedSaved+" ≈ 731 tokens"))
     v.calibration={samples:0,confidence:"low"}
     assert(render().includes(labels[lang].estimateBase))
+    v.calibration.source="learning"
+    assert(render().includes(labels[lang].estimateLearning))
+    v.calibration={samples:1,confidence:"low",source:"auto"}
+    assert(render().includes(labels[lang].estimateAuto))
     v.calibration={samples:2,confidence:"medium"}
     assert(render().includes(labels[lang].estimateMedium+" · 2 "+labels[lang].estimatePairs))
     v.calibration={samples:2,confidence:"low",lower:520,upper:942}
