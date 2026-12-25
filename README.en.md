@@ -1,37 +1,12 @@
-![DSH Context Router selects tools automatically on each turn, carries relevant tools into follow-ups and calibrates savings estimates locally.](docs/hero-en.png)
+![DSH Context Router filters six sample tools down to Quotes for a stock price request, then adds Sheets for an Excel follow-up.](docs/overview-en.png)
 
 [简体中文](README.md) · **[Download the latest release](https://github.com/Wong-SiuMing/dsh-context-router/releases/latest)** · [Install](#install) · [Usage and calibration](docs/usage.md) · [Benchmarks](docs/benchmarks.md) · [MIT](LICENSE)
 
-**Once installed, just ask for what you want.** No need to memorize tool names, choose plugins or build a tool group for each task. Before each request, DSH Context Router selects relevant plugin tools, MCP tools and skill summaries from those available in DeepSeek Harness.
+**DSH Context Router** automatically selects plugin tools, MCP tools and skill summaries available in DeepSeek Harness before each request. Just describe what you want to do.
 
-Selection runs locally with **no extra model calls**. Standard and PTC modes both work. PTC built-ins and DSH permission checks stay in place.
+![Automatic tool selection runs locally, adds tools on follow-ups and calibrates savings estimates. Some plugins require a separate load request. A successful match makes the tool available on the current step.](docs/compare-en.png)
 
-## What can a follow-up skip?
-
-![After a stock quote, the user asks for an Excel file. For a deferred spreadsheet tool, Tool Discovery requires a load request before use. With a successful match, Context Router exposes both tools on the follow-up itself.](docs/compare-en.png)
-
-In [DSH Tool Discovery’s on-demand flow](https://github.com/KouzakiUmi/dsh-tool-discovery/blob/4e4e3b7748d82be837b8a4891329a3bc4959b5d0/README.md#L27-L31), the model calls `tool_load` and gets the new tool on the next step. **Context Router can add the spreadsheet tool before the model sees the follow-up**, saving a separate loading step when routing matches.
-
-We checked this exchange with simulated tools in both Standard and PTC modes. Both kept the quote tool and added the spreadsheet tool on the follow-up. This checked tool availability only. We did not fetch a quote, create a file or benchmark the two plugins against each other.
-
-<details>
-<summary>See which tools are available on each turn</summary>
-
-![The router selects Quotes from six example tools, then keeps Quotes and adds Sheets for the Excel follow-up.](docs/overview-en.png)
-
-Starting an unrelated task triggers a fresh selection. Unclear requests can keep the full catalog. If a tool is missing, the model can request it with `context_router_expand` for the next step.
-
-</details>
-
-## How other approaches compare
-
-| Question | Other approaches | DSH Context Router |
-| --- | --- | --- |
-| Do I have to organize my tools? | [Capability Menu](https://github.com/PKUfudawei/dsh-capability-menu/blob/46de9edb639fcf64a6d223fa66ba875ff807d289/README.md#L104-L108) offers always-on, on-demand and disabled policies. The model searches for deferred tools and invokes them by ID. | Selects tools for the current request without requiring a policy for each tool. |
-| What if I change tasks? | [Tool Search](https://github.com/Letter2025/dsh-tool-search/blob/0062a3156c9c76fefecdabc22cab940a92f26960/README.md#L85-L87) offers semantic preloading on the first turn, then supports search and reuse of warm tools. | Reassesses each turn locally, retaining relevant tools for follow-ups and starting fresh on unrelated tasks. |
-| How are savings estimated? | [ToolSlim](https://github.com/z3377097916-web/toolslim/blob/498b6fac137d1a3f076b6239c6d716948e2061aa/README.md#L135-L137) compares the original MCP catalog with the proxy tool definitions. | Estimates changes in tool declarations, skill summaries and plugin instructions. Matching local samples calibrate estimates by provider, model and mode. |
-
-The comparison follows the linked project documentation. The panel labels rough estimates when samples are scarce. [See test conditions and historical results](docs/benchmarks.md).
+Standard and PTC modes keep DSH permission checks in place. PTC built-ins stay available. Unclear tasks may keep the full catalog. The model can request missing tools with `context_router_expand`.
 
 ## Install
 

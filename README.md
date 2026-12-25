@@ -1,37 +1,12 @@
-![DSH Context Router 工具选择全自动。照常提问，每轮本地筛选，追问时按需补充，并用本机对照自动校准节省量。](docs/hero-zh.png)
+![DSH 上下文路由按需加载工具，查股价时从六个示例工具中选出行情，追问导出 Excel 时保留行情并补上表格。](docs/overview-zh.png)
 
 [English](README.en.md) · **[下载最新正式版](https://github.com/Wong-SiuMing/dsh-context-router/releases/latest)** · [安装](#安装) · [使用与校准](docs/usage.md) · [基准与限制](docs/benchmarks.md) · [MIT](LICENSE)
 
-**装好后，照常说你想做什么。** 不用先想该开哪个插件、记住工具名，或为每个任务手动编组。DSH Context Router 在每次请求发出前，从 DeepSeek Harness 已启用的第三方插件、MCP 工具和技能摘要中自动筛选，减少模型要读的无关说明。
+**DSH Context Router** 在每轮请求发出前，自动筛选 DeepSeek Harness 已启用的第三方插件工具、MCP 工具和技能摘要。你只需说想做什么，工具选择交给插件。
 
-筛选在本地完成，**不额外调用模型**。标准模式和 PTC 都能用，保留 PTC 固定工具与 DSH 原有权限确认。
+![工具选择全自动。每轮在本地筛选，追问时补充相关工具，按本机对照校准节省估算。部分同类插件需要模型先请求加载，路由匹配成功时本插件可在追问这一步直接提供工具。](docs/compare-zh.png)
 
-## 追问一句，能省掉哪一步？
-
-![先查苹果股价，再把结果整理成 Excel。表格工具尚未加载时，Tool Discovery 的模型先请求加载，下一步可用。Context Router 匹配成功时在追问当步就提供行情和表格工具。](docs/compare-zh.png)
-
-[DSH Tool Discovery 的按需流程](https://github.com/KouzakiUmi/dsh-tool-discovery/blob/4e4e3b7748d82be837b8a4891329a3bc4959b5d0/README.md#L27-L31)中，模型调用 `tool_load` 后，下一步才能使用新工具。**Context Router 在模型收到追问前就能补上表格工具**，匹配成功时省去单独请求加载的步骤。
-
-我们用模拟工具在 DSH 的标准和 PTC 模式下验证了这段对话。两种模式都在追问当步保留了行情工具、补上了表格工具。这里只验证工具是否可用，没有实际查价、生成文件或测量两款插件的速度。
-
-<details>
-<summary>查看每轮工具选择示意图</summary>
-
-![从六个示例工具中选出行情，追问导出 Excel 时保留行情并补上表格。](docs/overview-zh.png)
-
-换成独立任务时，路由会重新判断。需求不明确时可能保留全量。漏选时，模型可以用 `context_router_expand` 申请补充，下一步生效。
-
-</details>
-
-## 与其他按需加载方案相比
-
-| 你关心的事 | 同类插件的做法 | DSH Context Router |
-| --- | --- | --- |
-| 要提前设置工具分组吗？ | [Capability Menu](https://github.com/PKUfudawei/dsh-capability-menu/blob/46de9edb639fcf64a6d223fa66ba875ff807d289/README.md#L104-L108) 支持常驻、按需和禁用。按需工具由模型搜索，再按 ID 调用。 | 直接根据当轮任务选出相关工具，不用事先逐项划分。 |
-| 聊到一半换任务呢？ | [Tool Search](https://github.com/Letter2025/dsh-tool-search/blob/0062a3156c9c76fefecdabc22cab940a92f26960/README.md#L85-L87) 的可选语义预加载在首轮运行，后续可检索、复用已加载的工具。 | 每轮在本地重新判断。相关追问沿用需要的工具，独立任务重新选。 |
-| 节省量怎么算？ | [ToolSlim](https://github.com/z3377097916-web/toolslim/blob/498b6fac137d1a3f076b6239c6d716948e2061aa/README.md#L135-L137) 比较原始 MCP 目录与代理工具的 token 数。 | 估算工具声明、技能摘要和插件说明的变化，有相近样本时按供应商、模型和模式自动校准。 |
-
-对比依据为各项目链接中的公开文档。校准样本不足时，面板会标明粗估。[查看实测条件和历史结果](docs/benchmarks.md)。
+标准和 PTC 模式均保留 DSH 的权限确认，PTC 固定工具不变。任务不明确时可能保留全量，漏选时模型可通过 `context_router_expand` 补充工具。
 
 ## 安装
 
