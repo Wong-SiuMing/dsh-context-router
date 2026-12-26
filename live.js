@@ -256,8 +256,7 @@ function fixedPrefix(body,allowed) {
   return optional.length===allowed.size && common.length ? common.concat(optional).join("\n") : body
 }
 
-// DSH 0.3 emits TypeScript maps. Reference an earlier member only when the
-// entire rendered type (including field documentation) is byte-identical.
+// Share only byte-identical rendered types, including field documentation.
 // Keep the binding, its own description and its actual validation unchanged.
 function compactSdk(text, selected, exporting) {
   if (!text.includes("interface ToolArgsMap {\n") ||
@@ -273,8 +272,16 @@ function compactSdk(text, selected, exporting) {
     const body=text.slice(from,end)
     const ordered=fixedPrefix(body,allowed)
     const typed=type==="ToolArgsMap" ? ordered.replace(opaqueExpand,typedExpand) : ordered
-    const seen=new Map()
-    const next=!allowed.size ? typed : typed.replace(/^  ("[\w$.-]+"|[A-Za-z_$][\w$]*): (\{\n(?:    [^\n]*\n)+  \}(?: & Record<string, JsonValue>)?);$/gm,
+    const member=/^  ("[\w$.-]+"|[A-Za-z_$][\w$]*): (\{\n(?:    [^\n]*\n)+  \}(?: & Record<string, JsonValue>)?);$/gm
+    const counts=new Map(), seen=new Map(), aliases=[]
+    if(allowed.size>=3) for(const [,key,schema] of typed.matchAll(member)) {
+      if(schema.length>=96 && allowed.has(key.replace(/^"|"$/g,"")))
+        counts.set(schema,(counts.get(schema)??0)+1)
+    }
+    const prefix=type==="ToolArgsMap"?"Args":"Result"
+    const collision=type==="ToolArgsMap"?/\bArgs\d+\b/:/\bResult\d+\b/
+    const canAlias=counts.size>0 && !collision.test(text)
+    const next=!allowed.size ? typed : typed.replace(member,
       (line,key,schema)=>{
         const name=key.startsWith('"') ? key.slice(1,-1) : key
         if(!allowed.has(name)) return line
@@ -286,11 +293,28 @@ function compactSdk(text, selected, exporting) {
         }
         if(schema.length<96) return line
         const first=seen.get(schema)
-        if(!first) {seen.set(schema,name);return line}
-        const ref='  '+key+': '+type+'["'+first+'"];'
-        return ref.length+48<line.length ? ref : line
+        if(first) {
+          const ref='  '+key+': '+first+';'
+          return ref.length+48<line.length ? ref : line
+        }
+        const ref=type+'["'+name+'"]'
+        const n=counts.get(schema)
+        // Keep the first schema inline for pairs. For larger groups a single
+        // named declaration can replace several long indexed references.
+        if(canAlias && n>=3) {
+          const alias=prefix+(aliases.length+1)
+          const head="type "+alias+" = "
+          if((n-1)*ref.length-n*alias.length-head.length>12) {
+            aliases.push(head+line.slice(line.indexOf("{")))
+            seen.set(schema,alias)
+            return "  "+key+": "+alias+";"
+          }
+        }
+        seen.set(schema,ref)
+        return line
       })
-    if(next!==body) text=text.slice(0,from)+next+text.slice(end)
+    if(next!==body) text=text.slice(0,from)+next+text.slice(end,end+2)+
+      (aliases.length?"\n\n"+aliases.join("\n"):"")+text.slice(end+2)
   }
   return text
 }

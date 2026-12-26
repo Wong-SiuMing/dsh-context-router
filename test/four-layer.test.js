@@ -402,6 +402,29 @@ test("PTC shares only identical optional SDK types and preserves every binding",
   assert.equal(render(text),text)
 })
 
+test("PTC groups repeated optional signatures without changing field docs, binding names or fixed tools",()=>{
+  const fields='{\n    /** Read the identifier for the current workspace. Preserve trailing zeroes. */\n    id: string;\n    format?: "json" | "text";\n  } & Record<string, JsonValue>'
+  const names=['"mcp__docs-v2__export"',"sheet_rows","sheet_cells","sheet_headers","sheet_start"]
+  const rows=["skill",...names].map(n=>"  /** "+n+" */\n  "+n+": "+(n==="sheet_start"?fields.replace("zeroes","spaces"):fields)+";").join("\n")
+  const sdk="\ninterface ToolArgsMap {\n"+rows+"\n}\ninterface ToolOutputMap {\n"+rows+"\n}\n```"
+  const r={domain:"spreadsheet",exporting:true,plan:{active:true},tools:names.map(n=>n.replaceAll('"','')),estimateMode:"ptc",meter:{system:s=>s.length}}
+  const render=text=>routePresentation({contexts:[],sections:[{name:"tools:sdk",text}]},r).sections[0].text
+  const out=render(sdk)
+  assert.equal(r.sdkDelta,sdk.length-out.length)
+  assert.equal(out.split(": Args1;").length,5)
+  assert.equal(out.split(": Result1;").length,5)
+  assert.equal(out.split("skill: "+fields).length,3)
+  assert.equal(out.split("Preserve trailing spaces").length,3)
+  assert(out.includes("type Result1 = "+fields+";"))
+  assert(out.includes("type Args1 = "+fields.replace(' | "text";',' | "text"; // Only listed values. Omit if unsure.')+";"))
+  assert.deepEqual(sdkIndex(out).map(t=>t.name),["skill",...r.tools])
+  assert.equal(render(out),out)
+  const collision=render("type Args1 = string;\n"+sdk)
+  assert(!collision.includes(": Args1;"))
+  assert(collision.includes('sheet_cells: ToolArgsMap["mcp__docs-v2__export"];'))
+  assert(collision.length>out.length+"type Args1 = string;\n".length)
+})
+
 test("adding a PTC binding leaves fixed SDK members and their documentation in the prefix",()=>{
   const args="  /** Load instructions */\n  skill: {\n    name: string;\n  };"
   const opt="  /** Extract a report */\n  pdf_extract: { file: string };"
