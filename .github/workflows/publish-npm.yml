@@ -1,8 +1,6 @@
 name: Publish npm package
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       publish:
@@ -22,8 +20,8 @@ jobs:
   publish:
     if: >-
       github.repository == 'Wong-SiuMing/dsh-context-router' &&
-      ((github.event_name == 'release' && !github.event.release.prerelease) ||
-       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -36,15 +34,10 @@ jobs:
         id: archive
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT_TAG: ${{ github.event.release.tag_name }}
         shell: bash
         run: |
           set -euo pipefail
           latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
-          if [[ -n "$EVENT_TAG" && "$EVENT_TAG" != "$latest" ]]; then
-            echo "Skipping release that is not marked latest."
-            exit 0
-          fi
           [[ "$latest" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           version=${latest#v}
           file="dsh-context-router-$version.tgz"
@@ -61,7 +54,7 @@ jobs:
         if: steps.archive.outputs.file != ''
         env:
           FILE: ${{ steps.archive.outputs.file }}
-          PUBLISH: ${{ github.event_name == 'release' || inputs.publish }}
+          PUBLISH: ${{ inputs.publish }}
         shell: bash
         run: |
           set -euo pipefail

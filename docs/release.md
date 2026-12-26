@@ -4,8 +4,8 @@
 
 - 在 GitHub 创建草稿，标签用 `vX.Y.Z`，与包内版本一致。先上传 `dsh-context-router-X.Y.Z.tgz` 和 `SHA256SUMS`，再将草稿发布为最新正式版。对应提交应包含 [发布工作流](../.github/workflows/publish-npm.yml)。
 - [社区原帖](https://github.com/deepseek-ai/deepseek-harness/discussions/16583)使用 GitHub 最新正式版链接和 Shields.io 版本徽章，四张图片引用主分支。图片和徽章可能有缓存。历史测试数据保留测量版本。无需授权工作流编辑其他仓库的帖子。
-- npm 首次配置需要维护者登录并验证账号。首次发布后，为 `dsh-context-router` 配置 [npm 可信发布](https://docs.npmjs.com/trusted-publishers/)，选择 GitHub Actions，所有者填 `Wong-SiuMing`，仓库填 `dsh-context-router`，文件填 `publish-npm.yml`，环境留空，允许 `npm publish`。在 npm 规定的验证期内完成首次自动发布。
-- 工作流使用 GitHub 托管的运行器和 OIDC，校验发布附件的 SHA-256、包名、版本和仓库地址后发布同一份安装包。预发布版不发布到 npm。在 [Actions](https://github.com/Wong-SiuMing/dsh-context-router/actions/workflows/publish-npm.yml) 选择主分支手动运行，默认仅预演。若最新正式版尚未同步到 npm，可勾选 `publish` 补发，已发布的 npm 版本不能覆盖。
+- npm 自动发布已关闭。发布 GitHub 正式版不会触发 npm 工作流。在 [Actions](https://github.com/Wong-SiuMing/dsh-context-router/actions/workflows/publish-npm.yml) 选择 `main` 分支手动运行，默认仅预演。勾选 `publish` 才会尝试发布最新正式版。工作流会先校验安装包的 SHA-256、包名、版本和仓库地址。
+- 正式发布前需要维护者完成 npm 账号验证和发布授权。首次发布后，为 `dsh-context-router` 配置 [npm 可信发布](https://docs.npmjs.com/trusted-publishers/)，选择 GitHub Actions，所有者填 `Wong-SiuMing`，仓库填 `dsh-context-router`，文件填 `publish-npm.yml`，环境留空，允许 `npm publish`。完成授权后仍需手动触发。
 
 ## GitHub Release 示例（0.14.0）
 
