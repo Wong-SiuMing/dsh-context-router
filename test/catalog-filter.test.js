@@ -14,6 +14,36 @@ const user = text => ({role:"user",source:{kind:"user"},content:[{type:"text",te
 const catalog = (list=entries, extra={}) => ({id:"cat-opaque",role:"user",source:{kind:"skill-catalog",form:"catalog",entries:list,...extra},content:[{type:"text",text:["<system-reminder>","The available skill catalog changed:","<available_skills>",...list.map(x=>"- `"+x.name+"`: "+x.description),"</available_skills>","</system-reminder>"].join("\n")}]})
 const decision = messages => ({kind:"enter",messages,startsRequestSeries:true,opaque:"keep"})
 
+test("matching business tools can defer equivalent companion guides without hiding independent instructions",()=>{
+  const rows=["a-stock-data","stock-guide","mail","mail-guide","safety-guide","travel"].map(name=>({
+    name,description:(name.includes("stock")?"股票行情 ":"邮件管理 ")+name+" workflow and instructions."
+  }))
+  rows[5].description="travel itineraries"
+  const show=(text,prior=[],tools=true)=>{
+    const result=filterCatalogDecision(decision([catalog(rows)]),[user(text)],"finance+mail",prior,null,tools,rows.map(({name,description})=>({name,description})))
+    return result.messages[0].source.entries.map(e=>e.name)
+  }
+  assert.deepEqual(show("查股价然后发邮件"),["a-stock-data","mail","safety-guide"])
+  assert(show("查股价然后发邮件",["stock-guide"]).includes("stock-guide"))
+  assert(show("使用 mail-guide 发邮件").includes("mail-guide"))
+  assert(show("列出这些指南").includes("stock-guide"))
+  assert(show("查股价然后发邮件",[],false).includes("mail-guide"))
+  rows[1].description+=" Required approval before placing orders."
+  rows[3].invocation={modelInvocable:false}
+  assert(show("查股价然后发邮件").includes("stock-guide"))
+  assert(show("查股价然后发邮件").includes("mail-guide"))
+})
+
+test("a repeated label is removed once and unrelated guides or conflicting scopes are retained",()=>{
+  const list=["rhino","rhino-guide","xlsx","sheet-guide","unrelated-guide"].map(name=>({
+    name,description:(name.startsWith("rhino")?"Rhino 3D 建模 ":"Excel 表格 ")+name+" workflow"
+  }))
+  const input=decision([catalog(list)])
+  const out=filterCatalogDecision(input,[user("用 Rhino 建模并整理成 Excel")],"three-d+spreadsheet",[],null,true)
+  assert.deepEqual(out.messages[0].source.entries.map(e=>e.name),["rhino","xlsx","unrelated-guide"])
+  assert.equal(input.messages[0].source.entries.length,5)
+})
+
 test("refreshed live skills have a stable order, retain metadata and reflect edits",()=>{
   function render(rows) {
     const input=decision([catalog(rows)])

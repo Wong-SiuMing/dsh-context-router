@@ -8,14 +8,16 @@
 
 Standard and PTC modes keep DSH permission checks in place. PTC built-ins stay available. Unclear tasks may keep the full catalog. The model can request missing tools with `context_router_expand`.
 
+**v0.15.0** defers redundant companion guides unless requested by name. After switching topics, you can refer to “the results from two turns ago” when that turn is still visible.
+
 ## Install
 
-Version 0.14.1 supports DSH 0.3.0-rc.4 / 0.3.0-rc.5 / 0.4.0-alpha.1. Use a Node.js version supported by your DSH release.
+Version 0.15.0 supports DSH 0.3.0-rc.4 / 0.3.0-rc.5 / 0.4.0-alpha.1. Use a Node.js version supported by your DSH release.
 
-Download the [release package](https://github.com/Wong-SiuMing/dsh-context-router/releases/download/v0.14.1/dsh-context-router-0.14.1.tgz) and run these commands from its directory to try it in an isolated profile.
+Download the [release package](https://github.com/Wong-SiuMing/dsh-context-router/releases/download/v0.15.0/dsh-context-router-0.15.0.tgz) and run these commands from its directory to try it in an isolated profile.
 
 ```sh
-dsh plugin --profile router-demo add ./dsh-context-router-0.14.1.tgz
+dsh plugin --profile router-demo add ./dsh-context-router-0.15.0.tgz
 dsh --profile router-demo web
 ```
 
@@ -35,7 +37,7 @@ To uninstall, run `dsh plugin --profile router-demo remove dsh-context-router`.
 
 ![A quote request selects finance tools. An Excel follow-up adds spreadsheet tools. Switching to Rhino drops both groups. The tool count changes from 6 to 10 and back to 6.](docs/demo-en.gif)
 
-*Replay of v0.14.0 routing decisions in an isolated Standard-mode DSH session with 48 simulated business tools and 24 skill summaries. Counts include the skill and recovery tools. The demo shows selection only. No live quote, file or 3D model was produced.*
+*Replay of v0.15.0 routing decisions in an isolated Standard-mode DSH session with 48 simulated business tools and 24 skill summaries. The three steps show 1, 2 and 1 skill summaries. Counts include the skill and recovery tools. The demo shows selection only. No live quote, file or 3D model was produced.*
 
 ## Automatic calibration for the active model
 
@@ -56,15 +58,19 @@ Both requests must finish without tool calls. If omitted tools and skills total 
 
 ## Reading the panel
 
-![PTC inspector rendered with example data](docs/ptc.png)
+![PTC inspector showing the first request of the stock price test](docs/ptc.png)
 
-*This is the plugin's React view with a fictional provider, model and sample counts.*
+*The v0.15.0 component shows the first request in the stock price test. Input and routing counts come from the isolated run. Provider and model names are placeholders.*
 
 Provider input includes history and cache activity. Estimated savings cover omitted declarations, newly sent skill summaries and optional guidance. Treat this as an estimate of tokens saved, separate from billing. Missing records show a dash.
 
-![Historical paired input token totals in both modes](docs/benchmark.svg)
+### Measured input · v0.15.0
 
-The chart summarizes three cold-start comparisons per mode from an earlier build. Results vary across tasks, providers and registries. See the [measurements and limits](docs/benchmarks.md).
+![Five tasks per mode. Standard input fell from 39,526 to 6,653 tokens. PTC input fell from 58,802 to 13,455.](docs/benchmark.svg)
+
+With 48 simulated tools and 20 skill summaries, v0.15.0 used **83.2% less input in Standard** and **77.1% less in PTC** than the full catalog. Each mode ran five tasks once on the same model, counting requests through the first correct business call or translation.
+
+Compared with v0.14.1, this run used less input in Standard and more in PTC. Skill reads and provider counts varied across runs. See [per-task results, repeats and limits](docs/benchmarks.md).
 
 ## Data and permissions
 

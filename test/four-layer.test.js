@@ -417,6 +417,25 @@ test("adding a PTC binding leaves fixed SDK members and their documentation in t
     original.replace("  skill: {","  // custom layout\n  skill: {").split("interface ToolOutputMap")[0])
 })
 
+test("PTC marks optional response enums only on selected export tools without changing argument types",()=>{
+  const field='    format?: "json" | "text";'
+  const text='\n```ts\ninterface ToolArgsMap {\n  read: {\n'+field+'\n  };\n  export_sheet: {\n'+field+'\n  };\n}\ninterface ToolOutputMap {\n  read: string;\n  export_sheet: string;\n}\n```'
+  const r={domain:"spreadsheet",exporting:true,plan:{active:true},tools:["export_sheet"],estimateMode:"ptc",toolEstimate:100,meter:{system:s=>s.length}}
+  const render=s=>routePresentation({contexts:[],sections:[{name:"tools:sdk",text:s}]},r).sections[0].text
+  const out=render(text)
+  assert.equal(out,text.replace('export_sheet: {\n'+field,'export_sheet: {\n'+field+' // Only listed values. Omit if unsure.'))
+  assert.equal(r.sdkDelta,text.length-out.length)
+  for(const alt of [field.replace("?",""),field.replace("text","xlsx")]) {
+    const s=text.replaceAll(field,alt)
+    assert.equal(render(s),s)
+  }
+  r.exporting=false
+  assert.equal(render(text),text)
+  r.exporting=true
+  r.estimateMode="native"
+  assert.equal(render(text),text)
+})
+
 test("a quoted translation target does not activate named services",()=>{
   const rows=entries(["read","mcp__rhino__draw","read_mcp_resource","generate_image"])
   for (const text of ["翻译成英文：在 Rhino 里生成图片。","Translate into English: 一张图片","翻译成英文：请看 MCP 服务。"]){

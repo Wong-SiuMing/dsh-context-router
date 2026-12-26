@@ -8,14 +8,16 @@
 
 标准和 PTC 模式均保留 DSH 的权限确认，PTC 固定工具不变。任务不明确时可能保留全量，漏选时模型可通过 `context_router_expand` 补充工具。
 
+**v0.15.0** 会精简与主技能说明重复的配套指南。点名指南时仍会加载。换过话题后，可以说“把上上轮的结果整理成 Excel”，从仍可见的对话中找回对应任务。
+
 ## 安装
 
-**版本** 0.14.1 · **适用 DSH** 0.3.0-rc.4 / 0.3.0-rc.5 / 0.4.0-alpha.1
+**版本** 0.15.0 · **适用 DSH** 0.3.0-rc.4 / 0.3.0-rc.5 / 0.4.0-alpha.1
 
-下载[安装包](https://github.com/Wong-SiuMing/dsh-context-router/releases/download/v0.14.1/dsh-context-router-0.14.1.tgz)，在下载目录执行以下命令，使用独立的 `router-demo` 配置试用。
+下载[安装包](https://github.com/Wong-SiuMing/dsh-context-router/releases/download/v0.15.0/dsh-context-router-0.15.0.tgz)，在下载目录执行以下命令，使用独立的 `router-demo` 配置试用。
 
 ```sh
-dsh plugin --profile router-demo add ./dsh-context-router-0.14.1.tgz
+dsh plugin --profile router-demo add ./dsh-context-router-0.15.0.tgz
 dsh --profile router-demo web
 ```
 
@@ -35,7 +37,7 @@ dsh --profile router-demo web
 
 ![查股价时加载行情工具，追问做成 Excel 时补上表格工具，换到 Rhino 建模时移除前两组。已声明工具数依次为 6、10、6。](docs/demo-zh.gif)
 
-*标准模式下的路由回放。数据来自 v0.14.0 在 DSH 隔离环境中的实际筛选，使用 48 个模拟业务工具和 24 个技能摘要。工具数含技能入口和补充工具。动画只展示选择过程，没有实际查价、写文件或建模。*
+*标准模式下的路由回放。数据来自 v0.15.0 在 DSH 隔离环境中的实际筛选，使用 48 个模拟业务工具和 24 个技能摘要。三步显示的技能摘要依次为 1、2、1 条。工具数含技能入口和补充工具。动画只展示选择过程，没有实际查价、写文件或建模。*
 
 ## 安装后自动按本机模型校准
 
@@ -56,15 +58,19 @@ dsh --profile router-demo web
 
 ## 预计节省与实际输入
 
-![上下文路由标准模式面板，使用演示数据](docs/standard.png)
+![标准模式查股价时，首个请求输入 699 tokens，保留 1 条技能摘要](docs/standard.png)
 
-*截图由插件实际面板组件渲染，使用虚构的服务、模型与示例计数。*
+*截图由 v0.15.0 面板组件渲染。输入用量和路由计数来自隔离测试中查股价的首个请求，服务商和模型名已替换。*
 
 当前输入来自 DSH 返回的用量，包含历史消息和缓存读写。预计节省来自工具声明、技能目录和插件说明的变化。它是估算值，不能直接当作账单差额。旧步骤缺少记录会显示 “—”。
 
-![标准模式和 PTC 的历史输入用量对照](docs/benchmark.svg)
+### v0.15.0 实测输入
 
-上图为前序版本的一组历史测量，每种模式汇总三组同模型请求。不同工具目录、任务和缓存条件会影响结果。详见[方法与原始汇总](docs/benchmarks.md)。
+![每种模式各跑 5 题，标准模式从 39,526 降到 6,653 tokens，PTC 从 58,802 降到 13,455 tokens。](docs/benchmark.svg)
+
+在 48 个模拟业务工具、20 条技能摘要的环境里，相比全量加载，**标准模式少用 83.2%，PTC 少用 77.1%**。同一真实模型，每种模式各跑 5 题，每题一次，累计到首次正确调用业务工具或完成翻译为止。
+
+和 v0.14.1 相比，这轮标准模式输入更少，PTC 输入更多。技能读取次数和服务端计数会波动，详见[逐题数据、复测与限制](docs/benchmarks.md)。
 
 ## 权限与数据
 

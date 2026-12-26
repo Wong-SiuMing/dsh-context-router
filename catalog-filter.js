@@ -234,7 +234,45 @@ export function indexMatches(entries, domain, text="") {
   return {matched,direct}
 }
 
-export function skillsFor(domain,entries,text="",prior=[],toolMatched=false) {
+const protectedSkill=/^(?:safety|security|context-optimizer|context-router|system-guard)(?:-|$)/i
+const guideSuffix=/[-_.]guide$/i
+// Only collapse a companion guide with the same task summary. Some registries
+// include the entry's own name in each summary. Do not fuzzily rank instructions.
+function distinctGuides(selected,text,prior) {
+  if(selected.length<2 || !selected.some(e=>guideSuffix.test(e.name)) ||
+     /技能|指南|[$@]|\b(?:skills?|guides?)\b/i.test(text)) return selected
+  const retained=new Set(prior)
+  const summaries=new Map()
+  function summary(e) {
+    const label=e.name.toLowerCase()
+    const desc=e.description.trim().toLowerCase()
+    if(!/^[a-z0-9._-]+$/.test(label) || desc.length>1200) return ""
+    const at=desc.lastIndexOf(label)
+    if(at<0) return desc
+    if(/[a-z0-9_.-]/.test(desc[at-1]??"") || /[a-z0-9_-]/.test(desc[at+label.length]??"")) return desc
+    return (desc.slice(0,at)+desc.slice(at+label.length)).replace(/\s+/g," ").trim()
+  }
+  for(const e of selected) {
+    if(guideSuffix.test(e.name) || ALWAYS_KEEP.has(e.name) || protectedSkill.test(e.name) || e.name.endsWith("-shared")) continue
+    const key=summary(e)
+    if(key.length>=4) summaries.set(key,summaries.has(key)?null:e)
+  }
+  return selected.filter(e=>{
+    if(!guideSuffix.test(e.name) || protectedSkill.test(e.name) || retained.has(e.name) || hasCue(text,e.name.toLowerCase())) return true
+    const base=summaries.get(summary(e))
+    if(!base || e.invocation?.modelInvocable===false || base.invocation?.modelInvocable===false ||
+       base.invocation?.userInvocable!==e.invocation?.userInvocable) return true
+    const root=e.name.replace(guideSuffix,"").toLowerCase()
+    const owner=primaryDomain(base.name)
+    if(hasCue(base.name.toLowerCase(),root)) return false
+    if(!owner) return true
+    // A short suffix such as "sheet" needs a corroborating spreadsheet cue.
+    return primaryDomain(root)!==owner &&
+      !(root.length>=5 && owner.endsWith(root) && domainsOf(summary(e)).has(owner))
+  })
+}
+
+export function skillsFor(domain,entries,text="",prior=[],toolMatched=false,original=entries) {
   if (!Array.isArray(entries) || !entries.length || (!domain && !text && !prior.length && !toolMatched)) return null
   const names=new Set()
   for (const e of entries) {
@@ -244,9 +282,10 @@ export function skillsFor(domain,entries,text="",prior=[],toolMatched=false) {
   const {matched}=indexMatches(entries,domain,text)
   for(const name of prior) if(names.has(name)) matched.add(name)
   if (!matched.size && !domain && !toolMatched) return null
-  const selected=entries.filter(e=>(ALWAYS_KEEP.has(e.name) && !((domain==="chat" || domain==="targeted") && e.name==="dsh-doc" && names.has("find-skills"))) || matched.has(e.name) ||
-    /^(?:safety|security|context-optimizer|context-router|system-guard)(?:-|$)/i.test(e.name) ||
+  const hits=original.filter(e=>(ALWAYS_KEEP.has(e.name) && !((domain==="chat" || domain==="targeted") && e.name==="dsh-doc" && names.has("find-skills"))) || matched.has(e.name) ||
+    protectedSkill.test(e.name) ||
     (e.name.endsWith("-shared") && [...matched].some(n=>n.startsWith(e.name.slice(0,-6)))))
+  const selected=toolMatched && domain ? distinctGuides(hits,text,prior) : hits
   // A matching business tool need not have a companion skill. Keep the
   // directory open for ambiguous, compound and explicit skill requests.
   const toolOnly=toolMatched && domain && !domain.includes("+") &&
@@ -307,7 +346,7 @@ export function filterCatalogDecision(decision, messages, domain=domainFor(messa
   if (!Array.isArray(message.content) || message.content.length !== 1 || message.content[0]?.type !== "text") return decision
   const rows=message.source.entries
   const reusable=indexed?.length===rows.length && rows.every((e,i)=>e?.name===indexed[i]?.name && e?.description===indexed[i]?.description)
-  const selected = skillsFor(domain,reusable?indexed:rows,requestText(messages),prior,toolMatched)
+  const selected = skillsFor(domain,reusable?indexed:rows,requestText(messages),prior,toolMatched,rows)
   if (!selected) return decision
   const parsed = catalogLines(message.content[0].text, message.source.entries)
   if (!parsed) return decision

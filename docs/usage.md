@@ -12,6 +12,14 @@
 
 Naming a single registered MCP binding keeps that binding and recognized lifecycle helpers. A task description or service name can still select a whole group. Host permissions continue to apply.
 
+## 跨轮任务与技能目录 · Linked tasks and skills
+
+- 比如先查股价，再建模，接着说“把上上轮的结果整理成 Excel”。插件会从仍可见的用户消息中查找对应任务，加载行情和表格能力。它不会恢复已卸载的工具、重放调用或扩大权限。
+- 业务工具匹配后，如果配套指南和主技能的任务说明相同，目录会优先显示主技能。描述有差异、用户点名或通过补充工具请求的指南会保留。摘要相同不保证正文相同，需要时可用完整技能名补充。
+- 对可识别的 PTC 导出声明，某些可选格式参数只允许 JSON 或文本。插件会在参数旁提醒模型遵守可选值，原始参数校验保持不变。
+
+The router uses visible user turns to resolve references such as “two turns ago”. It can defer a companion guide with the same task summary as its primary skill. Identical summaries can hide different instructions, so explicitly naming the guide restores it. PTC hints for supported optional format fields leave validation unchanged.
+
 ## 补充能力 · Recovery
 
 If a tool is missing, ask for it by its registered name. The model can call `context_router_expand` with one of these argument objects. The next step receives the selected capability if the host allows it. The call itself does not execute the target.

@@ -259,7 +259,7 @@ function fixedPrefix(body,allowed) {
 // DSH 0.3 emits TypeScript maps. Reference an earlier member only when the
 // entire rendered type (including field documentation) is byte-identical.
 // Keep the binding, its own description and its actual validation unchanged.
-function compactSdk(text, selected) {
+function compactSdk(text, selected, exporting) {
   if (!text.includes("interface ToolArgsMap {\n") ||
       !text.includes("\ninterface ToolOutputMap {\n") || !text.endsWith("\n"+'```')) return text
   const allowed=new Set(selected)
@@ -274,10 +274,17 @@ function compactSdk(text, selected) {
     const ordered=fixedPrefix(body,allowed)
     const typed=type==="ToolArgsMap" ? ordered.replace(opaqueExpand,typedExpand) : ordered
     const seen=new Map()
-    const next=allowed.size<2 ? typed : typed.replace(/^  ("[\w$.-]+"|[A-Za-z_$][\w$]*): (\{\n(?:    [^\n]*\n)+  \}(?: & Record<string, JsonValue>)?);$/gm,
+    const next=!allowed.size ? typed : typed.replace(/^  ("[\w$.-]+"|[A-Za-z_$][\w$]*): (\{\n(?:    [^\n]*\n)+  \}(?: & Record<string, JsonValue>)?);$/gm,
       (line,key,schema)=>{
         const name=key.startsWith('"') ? key.slice(1,-1) : key
-        if(!allowed.has(name) || schema.length<96) return line
+        if(!allowed.has(name)) return line
+        // A file extension is often not a valid response enum. Annotate only
+        // top-level optional parameters with a closed set of literal choices.
+        if(exporting && type==="ToolArgsMap") {
+          line=line.replace(/^    (?:format|response_format|responseFormat)\?: "(?:json|text)"(?: \| "(?:json|text)")?;$/gm,
+            "$& // Only listed values. Omit if unsure.")
+        }
+        if(schema.length<96) return line
         const first=seen.get(schema)
         if(!first) {seen.set(schema,name);return line}
         const ref='  '+key+': '+type+'["'+first+'"];'
@@ -318,9 +325,13 @@ export function routePresentation(a,r,bundles=[]) {
   let sdkDelta=0
   const sections=a.sections.map(x=>{
     if(x.name==="tools:sdk" && r.estimateMode==="ptc" && !x.required && !x.complete && !x.retire) {
-      const text=compactSdk(x.text,r.tools)
+      const exporting=r.exporting && ["spreadsheet","document","slides","pdf"].some(id=>domains.has(id))
+      const text=compactSdk(x.text,r.tools,exporting)
       if(text===x.text) return x
-      sdkDelta=estimate(r,m=>m.system(x.text)-m.system(text))
+      // An extra argument hint has a cost, even if nothing was deduplicated.
+      const removedCost=r.toolEstimate??0
+      sdkDelta=estimate(r,m=>removedCost+m.system(x.text)-m.system(text))
+      if(sdkDelta!==null) sdkDelta-=removedCost
       return {...x,text}
     }
     if (optional(x)) return {...x,text:""}
@@ -464,8 +475,13 @@ function notice(r,event) {
   }
 }
 
+function earlierTurn(text) {
+  return /上上(?:轮|一轮|次|条)|两轮前|前两轮的|two turns ago/i.test(text)
+}
 function dependency(text,domain) {
-  if(!text || domain==="chat" || /换个|换一|新话题|另一件|另外一个|全新|从头|不相关|独立|new topic|start over|unrelated/i.test(text)) return false
+  if(!text || domain==="chat" || /换(?:一?个)?(?:话题|任务|问题|主题|项目|需求)|新话题|另一件|另外一个|全新|从头|不相关|独立|(?:别|不要|不用|忽略|不接着)(?:再|用|管|考虑|沿用|参考|继续)?(?:上|刚才|之前|前面)|new topic|start over|unrelated|ignore (?:the )?(?:last|previous)/i.test(text)) return false
+  if(earlierTurn(text) || /(?:把|将|用|基于|沿用|根据|给|给我把|导出|保存)?(?:这|那)(?:个|张|份|组|批|段|条)(?:表|图|文件|报告|结果|报价|行情|内容|数据|记录|方案)|沿用|照刚才|接上|同样的(?:方式|方法|格式)|换(?:一?个|成)(?:格式|文件格式)|\b(?:this|that|same)\s+(?:report|file|table|chart|result|sheet|quote|data)\b|\b(?:save|send|convert|format|summarize) it\b/i.test(text)) return true
+  if(/^(?:请|帮我|再|\s)*换(?:个|一)/.test(text)) return false
   return /上(?:面|述|一步|一轮|一个)|刚才|这些|这份|那些|前面|之前的|接着|基于此|继续|把它|该结果|其结果|上述数据|这些数据|(?:把|将)(?:结果|数据|内容|分析|结论)|\b(?:those|these|previous|above|the results?|that data|continue|export it|turn it into)\b/i.test(text) ||
     (!!domain && /^(?:请|帮我|再|然后|接下来|顺便|\s)*(?:整理成|转成|做成|制成|导出|汇总成|生成(?:一份|一个)?\s*(?:excel|xlsx|表格|pptx?|pdf|word)\s*(?:表格?|文档|文件|工作簿)?[。！.!]?$|export (?:to|as)|convert to)/i.test(text))
 }
@@ -478,28 +494,33 @@ function followUp(message) {
 
 // A new agent may receive a restored session. Read only the visible chain,
 // stopping at an independent task, a full request, or a compaction boundary.
-function resume(session) {
+function resume(session,skip=0) {
   const nodes=session?.surface?.nodes
   if(!nodes?.length || typeof session.eventAt!=="function") return null
   const domains=new Set()
+  const tools=[]
   let links=0
   for(let i=nodes.length-1;i>=0 && links<16;i--) {
     const e=session.eventAt(nodes[i])
     if(e?.type!=="user/message") continue
     const msg=e.data
     if(msg?.source?.kind!=="user") continue
+    if(skip) {skip--;continue}
     if(followUp(msg)) continue
     const {domain,text,independent}=requestRoute([msg])
+    const named=!domain && singleBinding.exec(text)?.[1]
+    if(named) {tools.push(named);break}
     if(!domain || domain==="chat") return null
     for(const id of domain.split("+")) domains.add(id)
     if(independent || !dependency(text,domain)) break
+    if(earlierTurn(text)) skip=1
     links++
   }
-  return domains.size ? {domain:[...domains].join("+"),tools:[],skills:[],extra:new Set()} : null
+  return !skip && (domains.size || tools.length) ? {domain:[...domains].join("+")||null,tools,skills:[],extra:new Set()} : null
 }
 
 function remember(r) {
-  return {domain:r.domain,tools:[...r.tools],skills:[...r.skills],extra:new Set(r.extra)}
+  return {domain:r.domain,tools:[...r.tools],skills:[...r.skills],extra:new Set(r.extra),exporting:r.exporting}
 }
 
 export function mountRouting(ctx,meter,auto) {
@@ -543,8 +564,11 @@ export function mountRouting(ctx,meter,auto) {
       const follow=followUp(message)
       const allowed=++r.claims===1 && selection?.provider && selection?.model && !r.expanded
       const {text,domain,independent}=allowed && !follow ? requestRoute([message]) : {text:"",domain:null}
-      const last=allowed && !independent && (follow || dependency(text,domain)) ? previous.get(agent.session)??resume(agent.session) : null
+      const linked=allowed && !independent && (follow || dependency(text,domain))
+      const last=!linked ? null : earlierTurn(text) ? resume(agent.session,1) : previous.get(agent.session)??resume(agent.session)
       const inherited=last && last.domain!=="chat" ? last : null
+      r.exporting=follow ? !!inherited?.exporting :
+        /导出|另存|保存为|生成|做成|整理成|汇总成|转成|输出为|制成|\b(?:export|create|save as|turn .{0,24} into|convert .{0,24} to)\b/i.test(text)
       r.domain=follow ? last?.domain??null : [...new Set([inherited?.domain,domain].filter(Boolean).flatMap(id=>id.split("+")))].join("+")||null
       r.tools=inherited?.tools.slice()??[]
       r.skills=inherited?.skills.slice()??[]
