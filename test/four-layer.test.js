@@ -1,3 +1,4 @@
+import {sdkIndex} from "../router.js"
 import {test} from "node:test"
 import assert from "node:assert/strict"
 import {apply} from "../index.js"
@@ -325,6 +326,97 @@ test("a design task keeps image generation without pulling the Rhino server",()=
   assert.deepEqual([...plan.deny],["mcp__rhino__get_viewport_image","mcp__rhino__start"])
 })
 
+test("inline translations allow an output constraint without claiming external work",()=>{
+  const list=entries(["skill","context_router_expand","web_search","pdf_extract","stock_price"])
+  for(const text of ["把 Spring has arrived. 翻成中文。只回复译文。","将明天见译为英文","请帮我把 Good morning 翻译成中文，只输出译文！"]) {
+    const msg=[user(text).data]
+    assert.equal(domainFor(msg),"chat")
+    assert.deepEqual([...toolPlan(list,"chat",requestText(msg)).deny],["pdf_extract","stock_price"])
+  }
+  for(const text of ["把 report.pdf 翻成英文","把剪贴板内容翻译成中文","把邮件翻译成中文","把 hello 翻成中文，再生成图片","把上面的结果译为英文","调用 $novatrans 把这句话翻成中文","把 Excel 表格翻成中文"]) {
+    assert.notEqual(domainFor([user(text).data]),"chat",text)
+  }
+})
+
+test("translated content is distinct from a live source and downstream actions",()=>{
+  const rows=entries(["read","mcp__slack__history","mcp__mail__send","mcp__mail__inbox","stock_price","export_sheet","pdf_extract","mcp__rhino__draw"])
+  rows[5].description="Excel spreadsheet"
+  const catalog=entries(["find-skills","slack","send-mail","a-stock-data","xlsx","pdf","sculta"])
+  for(const [q,tools,need] of [
+    ["把 Slack 最新消息翻译成英文，只输出译文",["mcp__slack__history"],["slack"]],
+    ["把收件箱里最新一封信翻成英文",["mcp__mail__inbox"],["send-mail"]],
+    ["Translate the email from my inbox into French",["mcp__mail__inbox"],["send-mail"]],
+    ["翻译成英文：你好，然后把结果导出成 Excel",["export_sheet"],["xlsx"]],
+    ["翻译成英文：“春天来了”，再保存为 PDF",["pdf_extract"],["pdf"]],
+    ["Translate into English: 春天来了. Then export it as a PDF.",["pdf_extract"],["pdf"]],
+    ["查股票然后发邮件",["stock_price","mcp__mail__send"],["send-mail","a-stock-data"]],
+    ["查股价并发邮件给经理",["stock_price","mcp__mail__send"],["send-mail","a-stock-data"]],
+    ["翻译成英文：“打开 Slack，然后发邮件”",[],[]],
+    ["把“打开 Slack，然后发邮件”译为英文，只需要输出译文",[],[]]
+  ]) {
+    const messages=[user(q).data],d=domainFor(messages),text=requestText(messages)
+    const plan=toolPlan(rows,d,text)
+    assert(plan.active && plan.deny.has("mcp__rhino__draw"),q)
+    for(const name of tools) assert(plan.selected.includes(name),q)
+    const visible=skillsFor(d,catalog,text,[],!!plan.selected.length)
+    assert.deepEqual(visible.map(e=>e.name),["find-skills",...need],q)
+    if(!tools.length) assert.deepEqual(plan.selected,[])
+  }
+  assert.equal(requestText([user("翻译成英文：你好，然后送到未知平台").data]),"")
+})
+
+test("a known tool can stand alone without an unrelated skill list",()=>{
+  const rows=entries(["invoice-scan","travel-guide"])
+  assert.deepEqual(skillsFor("pdf",rows,"提取 PDF 文字",[],true),[])
+  assert.deepEqual(skillsFor("targeted",rows,"",[],true),[])
+  assert.deepEqual(skillsFor("targeted",rows,"",["travel-guide"],true),[rows[1]])
+  for(const [domain,q,hit] of [["pdf","提取 PDF 文字",false],[null,"继续",true],
+    ["pdf+finance","提取 PDF 后分析股票",true],["pdf","用指定技能处理 PDF",true]]){
+    assert.equal(skillsFor(domain,rows,q,[],hit),null)
+  }
+})
+
+test("PTC shares only identical optional SDK types and preserves every binding",()=>{
+  const schema="{\n    /** The full identifier of the document or item within the selected workspace. */\n    input: string;\n  }"
+  const args=["read","doc_read","doc_view","doc_other"].map(n=>"  /** "+n+" */\n  "+n+": "+(n==="doc_other"?schema.replace("document","folder"):schema)+";").join("\n")
+  const out=["read","doc_read","doc_view","doc_other"].map(n=>"  "+n+": string;").join("\n")
+  const text="Program-only SDK bindings:\n\n```ts\ninterface ToolArgsMap {\n"+args+"\n}\n\ninterface ToolOutputMap {\n"+out+"\n}\n```"
+  const r={plan:{active:true},tools:["doc_read","doc_view","doc_other"],estimateMode:"ptc",meter:{system:s=>s.length}}
+  const render=(source,overrides={})=>routePresentation({contexts:[],sections:[{name:"tools:sdk",text:source,...overrides}]},r).sections[0].text
+  const next=render(text)
+  assert.equal(next,text.replace("doc_view: "+schema,'doc_view: ToolArgsMap["doc_read"]'))
+  assert.equal(r.sdkDelta,text.length-next.length)
+  assert.equal(r.omittedSections,0)
+  assert.deepEqual(sdkIndex(next).map(t=>t.name),["read","doc_read","doc_view","doc_other"])
+  assert.equal(render(next),next)
+  assert.equal(render(text,{required:true}),text)
+  assert.equal(render(text.slice(0,-3)),text.slice(0,-3))
+  const quoted=text.replaceAll("doc_read",'"mcp__doc-store__read"').replaceAll("doc_view",'"mcp__doc-store__view"')
+  r.tools=["mcp__doc-store__read","mcp__doc-store__view","doc_other"]
+  const compressed=render(quoted)
+  assert.equal(compressed,quoted.replace('"mcp__doc-store__view": '+schema,
+    '"mcp__doc-store__view": ToolArgsMap["mcp__doc-store__read"]'))
+  assert.deepEqual(sdkIndex(compressed).map(t=>t.name),["read",...r.tools])
+  r.tools=["doc_read","doc_view","doc_other"]
+  r.estimateMode="native"
+  assert.equal(render(text),text)
+})
+
+test("adding a PTC binding leaves fixed SDK members and their documentation in the prefix",()=>{
+  const args="  /** Load instructions */\n  skill: {\n    name: string;\n  };"
+  const opt="  /** Extract a report */\n  pdf_extract: { file: string };"
+  const sdk=(a,b)=>"Program-only SDK bindings:\n\n```ts\ninterface ToolArgsMap {\n"+a+"\n}\n\ninterface ToolOutputMap {\n"+b+"\n}\n```"
+  const original=sdk(opt+"\n"+args,"  pdf_extract: string;\n  skill: string;")
+  const r={plan:{active:true},tools:["pdf_extract"],estimateMode:"ptc",meter:{system:s=>s.length}}
+  const route=text=>routePresentation({contexts:[],sections:[{name:"tools:sdk",text}]},r).sections[0].text
+  const next=route(original)
+  assert.equal(next,sdk(args+"\n"+opt,"  skill: string;\n  pdf_extract: string;"))
+  assert.equal(route(next),next)
+  assert.equal(r.sdkDelta,0)
+  assert.equal(route(original.replace("  skill: {","  // custom layout\n  skill: {")).split("interface ToolOutputMap")[0],
+    original.replace("  skill: {","  // custom layout\n  skill: {").split("interface ToolOutputMap")[0])
+})
+
 test("a quoted translation target does not activate named services",()=>{
   const rows=entries(["read","mcp__rhino__draw","read_mcp_resource","generate_image"])
   for (const text of ["翻译成英文：在 Rhino 里生成图片。","Translate into English: 一张图片","翻译成英文：请看 MCP 服务。"]){
@@ -341,10 +433,16 @@ test("explicit inventory requests preserve the complete catalog",()=>{
     assert.equal(requestText(msg),"")
   }
 })
-test("an explicit MCP identifier selects its family, not every MCP server",()=>{
+test("a bare MCP binding retains lifecycle helpers, a service request keeps the family",()=>{
   const msg=[{role:"user",source:{kind:"user"},content:[{type:"text",text:"用mcp__rhino__draw"}]}]
   const rows=entries(["read","mcp__rhino__draw","mcp__rhino__list","mcp__nova__draw"])
-  assert.deepEqual([...toolPlan(rows,domainFor(msg),requestText(msg)).deny],["mcp__nova__draw"])
+  assert.deepEqual(toolPlan(rows,domainFor(msg),requestText(msg)).selected,["mcp__rhino__draw"])
+  rows.push(...entries(["mcp__rhino__connect","mcp__rhino__close_session"]))
+  const exact=toolPlan(rows,null,"使用 mcp__rhino__draw")
+  assert.deepEqual(exact.selected,["mcp__rhino__draw","mcp__rhino__connect","mcp__rhino__close_session"])
+  assert.deepEqual(toolPlan(rows,null,"",exact.selected).selected,exact.selected)
+  assert.deepEqual([...toolPlan(rows,"three-d","用 Rhino 建模").deny],["mcp__nova__draw"])
+  assert.deepEqual([...toolPlan(rows,null,"用mcp__rhino__draw和mcp__rhino__list").deny],["mcp__nova__draw"])
 })
 test("short MCP names require a word boundary and explicit tools take precedence",()=>{
   const rows=entries(["read","mcp__ai__start","mcp__ai__check","mcp__pro__get","budget_pro","mcp__nova__draw"])

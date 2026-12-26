@@ -10,12 +10,12 @@
 
 ## 安装
 
-**版本** 0.14.0 · **适用 DSH** 0.3.0-rc.4 / 0.3.0-rc.5 / 0.4.0-alpha.1
+**版本** 0.14.1 · **适用 DSH** 0.3.0-rc.4 / 0.3.0-rc.5 / 0.4.0-alpha.1
 
-下载[安装包](https://github.com/Wong-SiuMing/dsh-context-router/releases/download/v0.14.0/dsh-context-router-0.14.0.tgz)，在下载目录执行以下命令，使用独立的 `router-demo` 配置试用。
+下载[安装包](https://github.com/Wong-SiuMing/dsh-context-router/releases/download/v0.14.1/dsh-context-router-0.14.1.tgz)，在下载目录执行以下命令，使用独立的 `router-demo` 配置试用。
 
 ```sh
-dsh plugin --profile router-demo add ./dsh-context-router-0.14.0.tgz
+dsh plugin --profile router-demo add ./dsh-context-router-0.14.1.tgz
 dsh --profile router-demo web
 ```
 

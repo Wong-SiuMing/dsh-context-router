@@ -131,29 +131,45 @@ const fixed=new Set((
 ).split(" "))
 const resources=new Set(["list_mcp_resources","list_mcp_resource_templates","read_mcp_resource"])
 const serverOf=name=>/^mcp__(.+?)__/.exec(name)?.[1]
+const singleBinding=/^(?:(?:请)?(?:用|调用|使用)\s*|(?:use|call)\s+)?(mcp__[\w.-]+?__[\w.-]+?)(?:\s*工具|\s+tool)?[。.!！]?\s*$/i
+const lifecycle=/(?:^|[-_.])(?:init|initialize|setup|start|stop|open|close|connect|disconnect|login|logout|session|teardown|shutdown|authenticate)(?:$|[-_.])/i
 const systemName=/(?:^|[-_:])(?:security|safety|guard|policy|approval|permissions?|sandbox|rules?|instructions|identity|auth|privacy|system|optimizer)(?:$|[-_:])/i
 
 export function toolPlan(entries,domain,text="",prior=[],extraNames=new Set()) {
   const domains=new Set(domain?.split("+"))
   const extra=entries.filter(e=>!fixed.has(e.name) && !resources.has(e.name) && !systemName.test(e.name))
-  const requested=!domain && invocation.exec(text)?.[1]?.toLowerCase()
-  const exact=requested && extra.find(t=>t.name.toLowerCase()===requested)
+  const binding=!domain && singleBinding.exec(text)?.[1]?.toLowerCase()
+  const requested=binding || (!domain && invocation.exec(text)?.[1]?.toLowerCase())
+  const candidates=requested ? extra.filter(t=>t.name.toLowerCase()===requested) : []
+  const exact=candidates.length===1 && candidates[0]
   const matched=exact ? new Set([exact.name]) : indexMatches(extra,domain,text).matched
-  for(const n of prior) if(extra.some(x=>x.name===n)) matched.add(n)
+  const carried=new Set(prior)
+  if(carried.size) for(const t of extra) if(carried.has(t.name) && !serverOf(t.name)) matched.add(t.name)
   const explicitServers=new Set([...text.matchAll(/mcp__([\w.-]+?)__[\w.-]+/g)].map(x=>x[1]))
-  const servers=new Set(), owners=new Map()
+  const servers=new Set(), groups=new Set(), owners=new Map()
   for(const t of extra) {
     const server=serverOf(t.name)
     if (!server) continue
-    if (explicitServers.size && !explicitServers.has(server.toLowerCase()) && !prior.includes(t.name)) {matched.delete(t.name);continue}
-    if(!owners.has(server)) owners.set(server,primaryDomain(server))
-    const owner=owners.get(server)
-    const named=!exact && domain!=="chat" && hasCue(text,server.toLowerCase())
-    if (!named && domain && owner && !domains.has(owner) && !domains.has("dsh-plugin") && !prior.includes(t.name)) matched.delete(t.name)
-    if (named || matched.has(t.name)) servers.add(server)
+    if (explicitServers.size && !explicitServers.has(server.toLowerCase()) && !carried.has(t.name)) {matched.delete(t.name);continue}
+    if(!owners.has(server)) owners.set(server,{
+      owner:primaryDomain(server),
+      named:!!text && !exact && domain!=="chat" && hasCue(text,server.toLowerCase())
+    })
+    const {owner,named}=owners.get(server)
+    if (!named && domain && owner && !domains.has(owner) && !domains.has("dsh-plugin") && !carried.has(t.name)) matched.delete(t.name)
+    if (named || matched.has(t.name)) {
+      servers.add(server)
+      if(!binding || !exact) groups.add(server)
+    }
+    if(carried.has(t.name)) {matched.add(t.name);servers.add(server)}
   }
-  // Retain a selected MCP server as a unit (including its setup and teardown).
-  for(const t of extra) if(servers.has(serverOf(t.name))) matched.add(t.name)
+  // A bare, unique binding needs no sibling operations. Keep lifecycle helpers
+  // and carry the same subset on later steps. Broad tasks still use groups.
+  for(const t of extra) {
+    const server=serverOf(t.name)
+    if(server && (groups.has(server) || (servers.has(server) &&
+        lifecycle.test(t.name.slice(server.length+7))))) matched.add(t.name)
+  }
   // An exact recovery can request just one binding on an MCP server.
   for(const t of extra) if(extraNames.has(t.name)) {
     matched.add(t.name)
@@ -183,7 +199,7 @@ function estimate(r,measure) {
 function capture(r,text="") {
   release(r)
   r.removed=0;r.mcp=0;r.omittedSections=0;r.plan=null
-  r.toolEstimate=0;r.sectionEstimate=0;r.skillEstimate=0;r.estimateMode=null
+  r.toolEstimate=0;r.sdkDelta=0;r.sectionEstimate=0;r.skillEstimate=0;r.estimateMode=null
   if (!r.domain && !text && !r.tools.length && !r.extra.size) return
   try {
     const {agent}=r, tools=agent.ctx.tools
@@ -201,11 +217,11 @@ function capture(r,text="") {
     if (!deny.length) return
     if (deny.length===before.length) {r.plan=null;return}
     r.undo=tools.restrict({deny})
-    const after=source.getAll(agent), survivors=new Set(after)
+    const after=source.getAll(agent), survivors=new Set(after), registered=new Set(before)
     // Agent-owned registrations can be exempt. Verify actual survivors, not just intent.
     if (after.some(x=>source.get(x.name,agent)!==x) ||
         before.some(x=>!survivors.has(x) && !plan.deny.has(x.name)) ||
-        after.some(x=>!before.includes(x)) || !after.length) {
+        after.some(x=>!registered.has(x)) || !after.length) {
       r.plan=null;return release(r)
     }
     const hidden=before.filter(x=>!survivors.has(x))
@@ -215,6 +231,61 @@ function capture(r,text="") {
       r.toolEstimate=estimate(r,m=>m.tools(hidden,ptc))
     }
   } catch { r.plan=null;release(r) }
+}
+
+const expandHelp="Request missing tool/skill by query for next step. After no match use full=true."
+// rc.5 renders maxLength-constrained objects as unknown. Only show a typed
+// hint for our exact declaration. The host still validates the original schema.
+const opaqueExpand="  /** "+expandHelp+" */\n  context_router_expand: unknown;"
+const typedExpand="  /** Only for missing tools/skills. full after miss. */\n  context_router_expand: {query?:string; full?:boolean};"
+
+// Keep the common SDK prefix stable when an optional binding is added.
+// Only move complete entries, with their docs. Do not touch unfamiliar layouts.
+function fixedPrefix(body,allowed) {
+  if(!allowed.size) return body
+  const common=[],optional=[]
+  const member=/(?:  \/\*\* [^\n]* \*\/\n)?  ("[\w$.-]+"|[A-Za-z_$][\w$]*): [^\n]+(?:\n  (?:  |[}\]])[^\n]*)*/y
+  for(let i=0;i<body.length;) {
+    member.lastIndex=i
+    const match=member.exec(body)
+    if(!match || !match[0].endsWith(";") || member.lastIndex<body.length && body[member.lastIndex]!=="\n") return body
+    const name=match[1].replace(/^"|"$/g,"")
+    ;(allowed.has(name)?optional:common).push(match[0])
+    i=member.lastIndex+1
+  }
+  return optional.length===allowed.size && common.length ? common.concat(optional).join("\n") : body
+}
+
+// DSH 0.3 emits TypeScript maps. Reference an earlier member only when the
+// entire rendered type (including field documentation) is byte-identical.
+// Keep the binding, its own description and its actual validation unchanged.
+function compactSdk(text, selected) {
+  if (!text.includes("interface ToolArgsMap {\n") ||
+      !text.includes("\ninterface ToolOutputMap {\n") || !text.endsWith("\n"+'```')) return text
+  const allowed=new Set(selected)
+  for(const type of ["ToolArgsMap","ToolOutputMap"]) {
+    if(!allowed.size && type==="ToolOutputMap") break
+    const marker="\ninterface "+type+" {\n"
+    const start=text.indexOf(marker)
+    if(start<0 || start!==text.lastIndexOf(marker)) continue
+    const from=start+marker.length, end=text.indexOf("\n}",from)
+    if(end<0) continue
+    const body=text.slice(from,end)
+    const ordered=fixedPrefix(body,allowed)
+    const typed=type==="ToolArgsMap" ? ordered.replace(opaqueExpand,typedExpand) : ordered
+    const seen=new Map()
+    const next=allowed.size<2 ? typed : typed.replace(/^  ("[\w$.-]+"|[A-Za-z_$][\w$]*): (\{\n(?:    [^\n]*\n)+  \}(?: & Record<string, JsonValue>)?);$/gm,
+      (line,key,schema)=>{
+        const name=key.startsWith('"') ? key.slice(1,-1) : key
+        if(!allowed.has(name) || schema.length<96) return line
+        const first=seen.get(schema)
+        if(!first) {seen.set(schema,name);return line}
+        const ref='  '+key+': '+type+'["'+first+'"];'
+        return ref.length+48<line.length ? ref : line
+      })
+    if(next!==body) text=text.slice(0,from)+next+text.slice(end)
+  }
+  return text
 }
 
 // Only remove optional, attributable add-on guidance. Host policy and unknown
@@ -244,7 +315,14 @@ export function routePresentation(a,r,bundles=[]) {
     return !!tag && !!r.domain && !domains.has("dsh-plugin") && !domains.has(tag)
   }
   const contexts=a.contexts.filter(x=>!optional(x))
+  let sdkDelta=0
   const sections=a.sections.map(x=>{
+    if(x.name==="tools:sdk" && r.estimateMode==="ptc" && !x.required && !x.complete && !x.retire) {
+      const text=compactSdk(x.text,r.tools)
+      if(text===x.text) return x
+      sdkDelta=estimate(r,m=>m.system(x.text)-m.system(text))
+      return {...x,text}
+    }
     if (optional(x)) return {...x,text:""}
     if (x.name!=="mcp-resource-servers" || !r.plan.servers.size || domains.has("dsh-plugin")) return x
     // rc.4 exposes resource servers as a JSON array at the end of this section.
@@ -257,9 +335,10 @@ export function routePresentation(a,r,bundles=[]) {
     if (!kept.length) return {...x,text:""}
     return {...x,text:x.text.slice(0,match.index)+JSON.stringify(kept)+"."}
   })
-  r.omittedSections=a.contexts.length-contexts.length+sections.filter((x,i)=>x!==a.sections[i]).length
-  r.sectionEstimate=estimate(r,m=>sections.reduce((sum,x,i)=>x===a.sections[i] ? sum :
+  r.omittedSections=a.contexts.length-contexts.length+sections.filter((x,i)=>x!==a.sections[i] && x.name!=="tools:sdk").length
+  r.sectionEstimate=estimate(r,m=>sections.reduce((sum,x,i)=>x===a.sections[i] || x.name==="tools:sdk" ? sum :
     sum+m.system(a.sections[i].text)-m.system(x.text),0))
+  r.sdkDelta=sdkDelta
   return {...a,contexts,sections}
 }
 
@@ -304,12 +383,13 @@ export function routeCatalog(decision,r,messages) {
 }
 
 function counts(r) {
-  const parts=[r.toolEstimate,r.sectionEstimate,r.skillEstimate]
+  const tools=r.toolEstimate==null || r.sdkDelta===null ? null : r.toolEstimate+(r.sdkDelta??0)
+  const parts=[tools,r.sectionEstimate,r.skillEstimate]
   const stats={removed:r.removed,domain:r.domain,mcp:r.mcp,sections:r.omittedSections}
   if(r.catalog?.length) stats.catalogSize=r.catalog.length
   if(r.meter && !r.skip && parts.every(Number.isSafeInteger)) {
     stats.estimatedSaved=parts.reduce((a,b)=>a+b,0)
-    if(r.estimateMode && (r.toolEstimate || r.skillEstimate)) stats.basis={mode:r.estimateMode,tools:r.toolEstimate,skills:r.skillEstimate}
+    if(r.estimateMode && (tools || r.skillEstimate)) stats.basis={mode:r.estimateMode,tools,skills:r.skillEstimate}
   }
   return stats
 }
@@ -409,10 +489,10 @@ function resume(session) {
     const msg=e.data
     if(msg?.source?.kind!=="user") continue
     if(followUp(msg)) continue
-    const {domain,text}=requestRoute([msg])
+    const {domain,text,independent}=requestRoute([msg])
     if(!domain || domain==="chat") return null
     for(const id of domain.split("+")) domains.add(id)
-    if(!dependency(text,domain)) break
+    if(independent || !dependency(text,domain)) break
     links++
   }
   return domains.size ? {domain:[...domains].join("+"),tools:[],skills:[],extra:new Set()} : null
@@ -435,7 +515,7 @@ export function mountRouting(ctx,meter,auto) {
   const current=agent=>agent && sessions.get(agent.session)
   ctx.tools.register({
     name:"context_router_expand",
-    description:"Request missing tool/skill by query for next step. After no match use full=true.",
+    description:expandHelp,
     parameters:{type:"object",properties:{query:{type:"string",maxLength:160},full:{type:"boolean"}},additionalProperties:false},
     output:{schema:{type:"string"},render:(_,text)=>[{type:"text",text}]},
     async execute(args,exec){
@@ -448,8 +528,8 @@ export function mountRouting(ctx,meter,auto) {
       if(typeof args?.query!=="string" || !args.query.trim()) return "Specify query with the missing tool, skill or capability."
       const count=extend(r,args.query)
       r.failed=count===null
-      if(r.failed) return "No match. Try a more precise query or request full=true if needed."
-      return count ? "Added "+count+" matching capabilities for the next step." : "Already available. Check the current declarations."
+      if(r.failed) return "No match. Answer directly if possible. Otherwise refine query or request full=true."
+      return count ? "Added "+count+" for next step." : "Already available. Check current declarations."
     }
   })
   ctx.on("agent/inbox/claimed",({agent,message,turn})=>{
@@ -462,8 +542,8 @@ export function mountRouting(ctx,meter,auto) {
       const selection=agent.model?.current()
       const follow=followUp(message)
       const allowed=++r.claims===1 && selection?.provider && selection?.model && !r.expanded
-      const {text,domain}=allowed && !follow ? requestRoute([message]) : {text:"",domain:null}
-      const last=allowed && (follow || dependency(text,domain)) ? previous.get(agent.session)??resume(agent.session) : null
+      const {text,domain,independent}=allowed && !follow ? requestRoute([message]) : {text:"",domain:null}
+      const last=allowed && !independent && (follow || dependency(text,domain)) ? previous.get(agent.session)??resume(agent.session) : null
       const inherited=last && last.domain!=="chat" ? last : null
       r.domain=follow ? last?.domain??null : [...new Set([inherited?.domain,domain].filter(Boolean).flatMap(id=>id.split("+")))].join("+")||null
       r.tools=inherited?.tools.slice()??[]

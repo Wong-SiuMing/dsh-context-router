@@ -1,6 +1,7 @@
 const ALWAYS_KEEP = new Set(["find-skills","dsh-doc"])
 
 const INTENTS = [
+  {id:"mail",cues:["邮件","邮箱","收件箱","发信","email","e-mail","inbox"],terms:["email","mail","gmail","outlook","inbox","邮件","邮箱","收件箱"]},
   {id:"notes",cues:["思源","笔记","知识库","siyuan","weknora"],terms:["思源","笔记","知识库","siyuan","weknora","knowledge base"]},
   {id:"code",cues:["写代码","源代码","源码","调试","编程","脚本","python","javascript","typescript","react","debug"],terms:["review-agent","openai-docs","claude-api","development","code","developer","programming","frontend","webapp","coding","编程","开发","代码","python","api"]},
   {id:"schedule",cues:["定时","提醒","看板","schedule"],terms:["task-board","task_board","schedule","reminder","task board","任务","提醒"]},
@@ -39,9 +40,12 @@ function textOfUser(messages) {
 }
 
 // Classify the instruction separately from a short, delimited translation payload.
-function plainTranslation(q) {
-  return /^(?:(?:请|帮我)?(?:把下面这句话翻译成|翻译成|翻译为|翻译一下|翻译)(?:中文|英文|英语|汉语|日语|法语)?|translate(?: into [a-z]+)?)[：:]\s*\S.{0,300}$/iu.test(q)
-}
+const inlineTranslation=/^(?:请(?:帮我)?|帮我)?(?:把|将)(.{1,180}?)(?:翻译|翻|译)\s*(?:成|为)\s*(?:中文|英文|英语|汉语|日语|日文|法语|法文|德语|韩语|西班牙语)(?:[\s，,。；;]*只(?:需要|需|要)?(?:回复|返回|输出|给出|给我)(?:译文|翻译结果))?[。！!.？?]*$/u
+const translationPrefix=/^(?:(?:请|帮我)?(?:把下面这句话翻译成|翻译成|翻译为|翻译一下|翻译)(?:中文|英文|英语|汉语|日语|法语)?|translate(?: into [a-z]+)?)[：:]\s*(?=\S.{0,300}$)/iu
+// Text inside quotes is data. A separate instruction after it can need tools.
+const quotedText=/“[^”]*”|「[^」]*」|"[^"]*"|'[^']*'/gu
+const translationAction=/(?:[，,。！？;；.!?]\s*(?:然后|再|同时|顺便|另外|接着|并且|并(?=导出|保存|发|调用|使用)|导出|保存|调用|使用|发送)|\b(?:and\s+(?:then\s+)?|then\s+|also\s+)(?:export|save|email|send|call|use|upload|create)\b)/iu
+const externalSource=/文件|路径|链接|网址|邮件|邮箱|收件箱|网页|剪贴板|目录|录音|截图|视频|附件|插件|技能|工具|调用|查找|搜索|下载|读取|打开|运行|同步|导出|保存|发送|然后|接着|上面|上述|之前|刚才|上一轮|最新|消息|纪要|记录|日历|日程|云盘|工作区|mcp__|[$@]|\b(?:files?|url|emails?|inbox|messages?|latest|website|folders?|clipboard|calendar|attachments?|from my)\b/i
 function wantsFull(q) {
   return /(?:全量|(?:所有|全部|完整|列出|枚举|查看|盘点|已安装|可用|已注册)\s*(?:的|已装|已安装|可用|第三方|当前|本地|\s){0,8}(?:mcp|工具|技能|插件|skills?|plugins?|tools?)|(?:mcp|插件|工具|技能|skills?|plugins?|tools?)\s*(?:清单|列表|目录|有哪些|都有哪些)|\b(?:list|show|all|available|installed)\s+(?:all\s+)?(?:mcp|tools?|skills?|plugins?)\b)/iu.test(q)
 }
@@ -93,9 +97,22 @@ function routeText(messages) {
   if (!Array.isArray(messages) || messages.length!==1) return null
   const [m]=messages
   if(m?.role!=="user" || m.source?.kind!=="user" || m.content?.length!==1 || m.content[0]?.type!=="text") return null
-  const q=m.content[0].text?.trim().toLowerCase()
+  let q=m.content[0].text?.trim().toLowerCase()
   if(!q || q.length>1000 || UNSAFE_TEXT.test(q) || /附件|全文检索|[\\/]/.test(q)) return null
-  if(plainTranslation(q)) return /[。！？;；]\s*(?:然后|再|同时|顺便|另外|接着|并且)/.test(q) ? null : {q,domain:"chat"}
+  // A single quoted operand cannot name an external source or a second task.
+  const operand=inlineTranslation.exec(q)?.[1]?.trim()
+  if(operand && /^(?:“[^”]+”|「[^」]+」|"[^"]+"|'[^']+')$/u.test(operand)) return {q,domain:"chat"}
+  const prefix=translationPrefix.exec(q)
+  if(prefix) {
+    const body=q.slice(prefix[0].length)
+    const payload=body.replace(quotedText,s=>" ".repeat(s.length))
+    const action=translationAction.exec(payload)
+    if(action) {
+      const tail=body.slice(action.index)
+      if(externalSource.test(payload.slice(0,action.index)) || !/(?:导出|保存|生成|整理|做成|制成|发|export|save|email|send|create)/i.test(tail) || !domainsOf(tail).size) return null
+      q=tail.replace(/^[，,。！？;；.!?\s]+/u,"").replace(/^(?:然后|再|同时|顺便|另外|接着|并且|并|and\s+(?:then\s+)?|then\s+|also\s+)/iu,"")
+    } else if(!externalSource.test(payload)) return {q,domain:"chat"}
+  }
   if(wantsFull(q) || /(?:不用|不要|别用|禁止|do not |don't ).{0,8}(?:查|调用|使用|写代码|use |call )/.test(q)) return null
   // Classify bare filenames by extension. Never use their stems as service names.
   let unknownFile=false
@@ -115,7 +132,7 @@ function routeText(messages) {
     if(parts.length>1 || task!==clean && ids.size) return null
     return {q:clean,domain:null}
   }
-  return {q:clean,domain:[...ids].join("+")||null}
+  return {q:clean,domain:[...ids].join("+")||null,independent:!!prefix}
 }
 export function requestText(messages) {
   return routeText(messages)?.q??""
@@ -125,7 +142,7 @@ export function domainFor(messages) {
 }
 export function requestRoute(messages) {
   const route=routeText(messages)
-  return {text:route?.q??"",domain:classify(messages,route)}
+  return {text:route?.q??"",domain:classify(messages,route),independent:route?.independent}
 }
 function classify(messages,route) {
   if(!route || route.domain) return route?.domain??null
@@ -133,9 +150,13 @@ function classify(messages,route) {
   if(/^(?:请|帮我|给我|随便|来|生成|随机|一些|一组|几个|\d+个|\s)*(?:随机数(?:字)?|随机整数)[。！!？?]*$/.test(text)) return "chat"
   if (!textOfUser(messages) || /mcp__[\w.-]+__[\w.-]+/.test(text)) return null
   if (/^(?:(?:请问|请告诉我)?(?:现在几点了?|今天星期几|今天几号|今天是几号|你叫什么名字|早安|下午好|在不在|hi there|how are you)|[\d\s()+*/×÷=-]+(?:等于多少|是多少|等于几))[?？!！。 ]*$/iu.test(text)) return "chat"
-  if (/^(?:(?:请|帮我)?(?:把.{1,180}(?:翻译|译)成(?:中文|英文|英语|汉语|日语|法语)|翻译(?:成|为)?(?:中文|英文|英语|汉语|日语|法语)?[：:])|translate\b.{1,240}|(?:what is|what's|什么是|解释一下|解释下)[^?？。]{1,64}[?？。]?|[\d\s+×÷*=().-]{3,60}[?？]?)$/iu.test(text)) return "chat"
-  if (/^(?:你好|您好|早上好|晚上好|谢谢|你好呀|hi|hello|thanks|你是谁|在吗|讲个笑话|说个笑话|晚安)[，。？?！!.\s]*$/i.test(text) ||
-      /^(?:请)?(?:把下面这句话翻译成|翻译成|翻译为|翻译一下|翻译)[中英文汉语]*[：:]\s*\S.{0,300}$/u.test(text)) return "chat"
+  // Inline translation is a closed task only when no file, tool, domain or
+  // independent action was identified above. Accept a short output constraint.
+  if (inlineTranslation.test(text) &&
+      !externalSource.test(text.replace(quotedText," "))) return "chat"
+  if (/^translate\b.{1,240}$/iu.test(text) && !externalSource.test(text.replace(quotedText," "))) return "chat"
+  if (/^(?:(?:what is|what's|什么是|解释一下|解释下)[^?？。]{1,64}[?？。]?|[\d\s+×÷*=().-]{3,60}[?？]?)$/iu.test(text)) return "chat"
+  if (/^(?:你好|您好|早上好|晚上好|谢谢|你好呀|hi|hello|thanks|你是谁|在吗|讲个笑话|说个笑话|晚安)[，。？?！!.\s]*$/i.test(text)) return "chat"
   return null
 }
 
@@ -226,7 +247,11 @@ export function skillsFor(domain,entries,text="",prior=[],toolMatched=false) {
   const selected=entries.filter(e=>(ALWAYS_KEEP.has(e.name) && !((domain==="chat" || domain==="targeted") && e.name==="dsh-doc" && names.has("find-skills"))) || matched.has(e.name) ||
     /^(?:safety|security|context-optimizer|context-router|system-guard)(?:-|$)/i.test(e.name) ||
     (e.name.endsWith("-shared") && [...matched].some(n=>n.startsWith(e.name.slice(0,-6)))))
-  return selected.length && selected.length<entries.length ? selected : null
+  // A matching business tool need not have a companion skill. Keep the
+  // directory open for ambiguous, compound and explicit skill requests.
+  const toolOnly=toolMatched && domain && !domain.includes("+") &&
+    !/技能|[$@]|\bskills?\b/i.test(text)
+  return (selected.length || domain==="chat" || toolOnly) && selected.length<entries.length ? selected : null
 }
 
 export function selectSkillEntries(messages, entries) {
@@ -287,13 +312,23 @@ export function filterCatalogDecision(decision, messages, domain=domainFor(messa
   const parsed = catalogLines(message.content[0].text, message.source.entries)
   if (!parsed) return decision
   const chosen=new Set(selected.map(e=>e.name))
-  const selectedLines = selected.map(entry => parsed.byName.get(entry.name))
+  // Refresh order can vary between sessions. Canonicalize only the live
+  // shortlist, with the same original entry objects and matching text lines.
+  const visible = reusable ? rows.filter(e=>chosen.has(e.name)).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0) : selected
+  const selectedLines = visible.map(entry => parsed.byName.get(entry.name))
   if (selectedLines.some(line => typeof line !== "string")) return decision
   const nextLines = [...parsed.lines.slice(0, parsed.open + 1), ...selectedLines, ...parsed.lines.slice(parsed.close)]
+  // DSH's stock introduction promises a list even when there are no rows.
+  // Leave the host's invocation, direct-skill and recovery rules intact.
+  if (domain==="chat" && !visible.length && parsed.open===3 &&
+      nextLines[0]==="<system-reminder>" &&
+      nextLines[1]==="A skill is a reusable set of task-specific instructions. The following skills are available in this session:") {
+    nextLines[1]="No skills selected. Answer directly if the task needs no tools."
+  }
   const filteredMessage = {
     ...message,
     content: [{ ...message.content[0], text: nextLines.join("\n") }],
-    source: { ...message.source, entries: reusable ? rows.filter(e=>chosen.has(e.name)) : selected, routerTotal: message.source.entries.length, ...(stats?{routerStep:stats}:{}) },
+    source: { ...message.source, entries: visible, routerTotal: message.source.entries.length, ...(stats?{routerStep:stats}:{}) },
   }
   return { ...decision, messages: decision.messages.map(item => item === message ? filteredMessage : item) }
 }

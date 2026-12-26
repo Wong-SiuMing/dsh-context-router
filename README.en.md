@@ -10,12 +10,12 @@ Standard and PTC modes keep DSH permission checks in place. PTC built-ins stay a
 
 ## Install
 
-Version 0.14.0 supports DSH 0.3.0-rc.4 / 0.3.0-rc.5 / 0.4.0-alpha.1. Use a Node.js version supported by your DSH release.
+Version 0.14.1 supports DSH 0.3.0-rc.4 / 0.3.0-rc.5 / 0.4.0-alpha.1. Use a Node.js version supported by your DSH release.
 
-Download the [release package](https://github.com/Wong-SiuMing/dsh-context-router/releases/download/v0.14.0/dsh-context-router-0.14.0.tgz) and run these commands from its directory to try it in an isolated profile.
+Download the [release package](https://github.com/Wong-SiuMing/dsh-context-router/releases/download/v0.14.1/dsh-context-router-0.14.1.tgz) and run these commands from its directory to try it in an isolated profile.
 
 ```sh
-dsh plugin --profile router-demo add ./dsh-context-router-0.14.0.tgz
+dsh plugin --profile router-demo add ./dsh-context-router-0.14.1.tgz
 dsh --profile router-demo web
 ```
 

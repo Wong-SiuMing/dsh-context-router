@@ -124,9 +124,12 @@ async function verifyRoot(ptc) {
     const expand=pinned.find(t=>t.name==="context_router_expand")
     assert.equal(expand.parameters.properties.query.type,"string")
     assert.equal(expand.parameters.properties.full.type,"boolean")
+    assert.equal(expand.parameters.properties.query.maxLength,160)
+    assert.equal(expand.parameters.additionalProperties,false)
+    const sdkText=assembly.sections.find(s=>s.name==="tools:sdk")?.text
     if(exercise) await exercise(args=>expand.execute(args,{agent}))
     events("step/end",{turn,step})
-    return {entries,skills:d.messages.find(m=>m.source.kind==="skill-catalog")?.source.entries.map(x=>x.name),stats}
+    return {entries,sdkText,skills:d.messages.find(m=>m.source.kind==="skill-catalog")?.source.entries.map(x=>x.name),stats}
   }
   const pluginStats=e=>require(path.join(bundle,"live.js")).metricsByStep.get(e)
   start(1)
@@ -146,7 +149,11 @@ async function verifyRoot(ptc) {
     return meter.estimateSystemMessage({content:[{type:"text",text}]})
   }
   const defs=ptc?root.bindings(agent):c.tools.getAll(agent)
-  const delta=cost(defs)-cost(defs.filter(t=>b.entries.includes(t.name)))
+  // Compare to the actual SDK sent to the model, which can share repeated
+  // types and render the registered recovery arguments more precisely.
+  const routed=ptc ? meter.estimateSystemMessage({content:[{type:"text",text:b.sdkText}]})
+    : cost(defs.filter(t=>b.entries.includes(t.name)))
+  const delta=cost(defs)-routed
   assert(delta>0 && Math.abs(b.stats.estimatedSaved-delta)<=1,JSON.stringify({ptc,delta,stats:b.stats}))
   assert(a.stats.estimatedSaved>b.stats.estimatedSaved)
   assert.deepEqual(b.entries.sort(),a.entries)
@@ -328,6 +335,47 @@ async function verifyRoot(ptc) {
   assert.equal(compacted.entries.length,all.length+2)
   assert.equal(compacted.skills.length,skills.length)
   end(85)
+  // A tool-only recovery must not reload an unrelated directory. The next
+  // step can still request a skill by name, even without a discovery skill.
+  const savedSkills=skills.splice(0,skills.length,...skills.filter(s=>["xlsx","docx"].includes(s.name)))
+  start(86)
+  const plain=await step(86,1,"把 Hello 翻成中文。只回复译文。",async expand=>{
+    assert.match(await expand({query:"unknown_plugin"}),/Added 1/)
+  })
+  assert.deepEqual(plain.skills,[])
+  if(ptc && plain.sdkText.includes("interface ToolArgsMap {")) {
+    assert.match(plain.sdkText,/context_router_expand: \{\s*query\?:\s*string;\s*full\?:\s*boolean;?\s*\}/)
+    assert(!plain.sdkText.includes("context_router_expand: unknown;"))
+  }
+  const recovered=await step(86,2,undefined,async expand=>{
+    assert.match(await expand({query:"xlsx"}),/Added 1/)
+  })
+  assert.deepEqual(recovered.entries.filter(n=>!plain.entries.includes(n)),["unknown_plugin"])
+  assert.equal(recovered.skills,undefined)
+  const withSkill=await step(86,3)
+  assert.deepEqual(withSkill.skills,["xlsx"])
+  assert.deepEqual(withSkill.entries,recovered.entries)
+  end(86)
+  start(87)
+  const noCompanion=await step(87,1,"用 Rhino 建模")
+  assert(noCompanion.entries.includes("mcp__rhino__draw"))
+  assert.deepEqual(noCompanion.skills,[])
+  end(87)
+  skills.splice(0,skills.length,...savedSkills)
+  start(88)
+  const direct=await step(88,1,"使用 mcp__rhino__draw")
+  assert(direct.entries.includes("mcp__rhino__draw") && !direct.entries.includes("mcp__rhino__export"))
+  assert.deepEqual((await step(88,2)).entries,direct.entries)
+  end(88)
+  start(89)
+  const carry=await step(89,1,"继续")
+  assert.deepEqual(carry.entries,direct.entries)
+  assert.equal(carry.skills,undefined)
+  end(89)
+  start(90)
+  const translated=await step(90,1,"翻译成英文：你好，然后把结果导出成 Excel")
+  assert(translated.entries.includes("export_sheet") && !translated.entries.includes("mcp__rhino__draw"))
+  end(90)
   {
     // Fresh sessions, real host declarations and SDK, synthetic usage. No network.
     const cold=async(text,input)=>{

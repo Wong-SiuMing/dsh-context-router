@@ -14,6 +14,62 @@ const user = text => ({role:"user",source:{kind:"user"},content:[{type:"text",te
 const catalog = (list=entries, extra={}) => ({id:"cat-opaque",role:"user",source:{kind:"skill-catalog",form:"catalog",entries:list,...extra},content:[{type:"text",text:["<system-reminder>","The available skill catalog changed:","<available_skills>",...list.map(x=>"- `"+x.name+"`: "+x.description),"</available_skills>","</system-reminder>"].join("\n")}]})
 const decision = messages => ({kind:"enter",messages,startsRequestSeries:true,opaque:"keep"})
 
+test("refreshed live skills have a stable order, retain metadata and reflect edits",()=>{
+  function render(rows) {
+    const input=decision([catalog(rows)])
+    const names=rows.map(x=>x.name)
+    const index=rows.map(({name,description})=>({name,description}))
+    const result=filterCatalogDecision(input,[user("生成图片")],"image",[],null,true,index)
+    const message=result.messages[0]
+    assert.deepEqual(rows.map(x=>x.name),names)
+    for(const e of message.source.entries) assert(rows.includes(e))
+    const lines=message.content[0].text.split("\n").filter(x=>x.startsWith("- "))
+    assert.deepEqual(lines.map(x=>x.split("`")[1]),message.source.entries.map(e=>e.name))
+    return message.content[0].text
+  }
+  const rows=entries.map((e,i)=>({...e,meta:i}))
+  const initial=render(rows)
+  assert.equal(render([...rows].reverse()),initial)
+  const updated=rows.map(x=>x.name==="imagegen"?{...x,description:"Changed image generator."}:x)
+  assert.notEqual(render(updated),initial)
+  assert.match(render(updated),/Changed image generator/)
+})
+
+test("only the stock empty chat introduction changes, preserving skill rules",()=>{
+  const preamble="A skill is a reusable set of task-specific instructions. The following skills are available in this session:"
+  const rules="If the user names a skill, read it first."
+  const list=entries.filter(e=>!["dsh-doc","find-skills"].includes(e.name))
+  const make=(heading,q)=>{
+    const row=catalog(list)
+    row.content[0].text=row.content[0].text.replace("The available skill catalog changed:",heading+"\n")
+      .replace("</system-reminder>",rules+"\n</system-reminder>")
+    const raw=row.content[0].text
+    const result=filterCatalogDecision(decision([row]),[user(q)]).messages[0]
+    assert.equal(row.content[0].text,raw)
+    assert(result.content[0].text.includes(rules))
+    return result.content[0].text
+  }
+  assert.match(make(preamble,"把 Good morning 翻成中文"),/No skills selected\./)
+  assert(make(preamble,"生成图片").includes(preamble))
+  assert(make("Custom policy","你好").includes("Custom policy"))
+})
+
+test("chat can emit an empty complete shortlist without losing recovery or protected skills",()=>{
+  const list=[{name:"pdf",description:"Extract PDF"},{name:"xlsx",description:"Spreadsheet"}]
+  const input=decision([catalog(list)])
+  const message=[user("把 Good morning 翻成中文。只回复译文。")]
+  const short=filterCatalogDecision(input,message).messages[0]
+  assert.deepEqual(short.source.entries,[])
+  assert.equal(short.source.routerTotal,2)
+  assert.match(short.content[0].text,/<available_skills>\n<\/available_skills>/)
+  assert.equal(input.messages[0].source.entries.length,2)
+  const restored=filterCatalogDecision(input,[],"targeted",["pdf"])
+  assert.deepEqual(restored.messages[0].source.entries.map(x=>x.name),["pdf"])
+  const protectedList=[...list,{name:"security-check",description:"Guard"}]
+  assert.deepEqual(selectSkillEntries(message,protectedList).map(x=>x.name),["security-check"])
+  assert.equal(selectSkillEntries([user("帮我做个项目")],list),null)
+})
+
 test("filters one clear skill domain and keeps generic skills", () => {
   const original = catalog()
   const invocation = {id:"inv-1",role:"user",source:{kind:"skill-invocation",name:"imagegen",form:"instructions"},content:[{type:"text",text:"full skill body"}]}

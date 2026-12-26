@@ -351,7 +351,7 @@ window.__ModuleLoader__.load({
         h("header",{style:{display:"flex",alignItems:"baseline",gap:10,flexWrap:"wrap",paddingBottom:12,borderBottom:border}},
           h("img",{src:iconURL,width:32,height:32,alt:"",style:{alignSelf:"center",flexShrink:0}}),
           h("strong",{style:{fontSize:17}},t("title")),
-          h("span",{style:muted},"v0.14.0"),
+          h("span",{style:muted},"v0.14.1"),
           h("span",{style:{...muted,marginInlineStart:"auto"}},[v.provider,v.model].filter(Boolean).join(" / ") || t("unknown")," · ",t(v.mode)," · ",t(v.routeState))),
         h(QuickStatus,{v,t}),
         h("details",{style:{marginTop:12}},h("summary",{style:summary},h("span",{style:label},t("layers"))),

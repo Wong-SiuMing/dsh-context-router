@@ -8,6 +8,9 @@
 2. 在新对话里先问一句翻译，再要求用指定服务查资料。打开上下文路由面板，比较两步的已声明工具和技能目录。标准模式显示原生声明，PTC 显示内部 SDK 绑定。外层仍使用 `run_code`。
 3. 展开高级观测，按名称、分组或调用状态查询。已声明表示可见，已调用表示收到了对应的调用事件，不能据此判断操作是否成功。
 4. 工具、技能名称或摘要改变后，会在 DSH 下次发布相关注册表或目录时重新匹配。短追问可沿用上一轮任务。可见历史发生压缩时，无法可靠恢复的任务会保留更多能力。
+5. 单独点名一个已注册的 MCP 工具，例如 `使用 mcp__notes__search`，会保留该工具及可识别的连接、初始化和关闭工具。只描述任务或指定整个服务时，仍按服务组匹配。工具是否可执行由 DSH 和服务本身决定。
+
+Naming a single registered MCP binding keeps that binding and recognized lifecycle helpers. A task description or service name can still select a whole group. Host permissions continue to apply.
 
 ## 补充能力 · Recovery
 
