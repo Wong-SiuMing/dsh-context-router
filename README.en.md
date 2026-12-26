@@ -8,7 +8,7 @@
 
 Standard and PTC modes keep DSH permission checks in place. PTC built-ins stay available. Unclear tasks may keep the full catalog. The model can request missing tools with `context_router_expand`.
 
-**v0.15.0** defers redundant companion guides unless requested by name. After switching topics, you can refer to “the results from two turns ago” when that turn is still visible.
+**v0.15.0** defers redundant companion guides unless requested by name. After switching topics, you can refer to “the results from two turns ago” when that turn is still visible. In supported PTC declarations, multiple tools can share identical parameter and result types while retaining their own names, descriptions and validation.
 
 ## Install
 
@@ -60,17 +60,17 @@ Both requests must finish without tool calls. If omitted tools and skills total 
 
 ![PTC inspector showing the first request of the stock price test](docs/ptc.png)
 
-*The v0.15.0 component shows the first request in the stock price test. Input and routing counts come from the isolated run. Provider and model names are placeholders.*
+*The panel shows the first stock price request from the earlier v0.15.0 candidate test. Input and routing counts come from the isolated run. Provider and model names are placeholders.*
 
 Provider input includes history and cache activity. Estimated savings cover omitted declarations, newly sent skill summaries and optional guidance. Treat this as an estimate of tokens saved, separate from billing. Missing records show a dash.
 
-### Measured input · v0.15.0
+### PTC input · v0.15.0
 
-![Five tasks per mode. Standard input fell from 39,526 to 6,653 tokens. PTC input fell from 58,802 to 13,455.](docs/benchmark.svg)
+![PTC input across 11 cases. The previous release used 35,023 tokens, the first candidate 30,822 and v0.15.0 used 28,644.](docs/benchmark.svg)
 
-With 48 simulated tools and 20 skill summaries, v0.15.0 used **83.2% less input in Standard** and **77.1% less in PTC** than the full catalog. Each mode ran five tasks once on the same model, counting requests through the first correct business call or translation.
+**18.2% less PTC input than v0.14.1** in this test. All three builds passed 11 of 11 checks with one real model, 48 simulated operations and 20 skill summaries. The new release made 19 model requests, down from 21. In the quote and export run with equal request counts, the reduction was **2.1%**. Cache reads varied, so the input difference does not predict billing.
 
-Compared with v0.14.1, this run used less input in Standard and more in PTC. Skill reads and provider counts varied across runs. See [per-task results, repeats and limits](docs/benchmarks.md).
+**Standard mode** used 6,653 input tokens versus 39,526 with the full catalog in a separate five-task test, a reduction of **83.2%**. The final PTC change left Standard declarations unchanged. The two percentages use different baselines. [Results by task and test limits](docs/benchmarks.md)
 
 ## Data and permissions
 

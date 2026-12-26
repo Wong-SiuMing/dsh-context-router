@@ -12,7 +12,7 @@
 
 The offline integration suite uses installed DSH modules, in-memory sessions and synthetic registries. It checks the projection, session replay, isolated scopes, explicit recovery, related turns, skill updates, new registrations, removal, PTC binding order and UI slot registration. It does not drive the daily desktop profile or call an external model.
 
-- `npm test` runs 112 checks. Both host modes also exercise automatic calibration with synthetic usage counters and real registry declarations. This checks matching and display behavior. Measuring accuracy requires real provider usage. The browser examples in the README use the actual UI component with anonymized test counts.
+- `npm test` runs 113 checks. Both host modes also exercise automatic calibration with synthetic usage counters and real registry declarations. This checks matching and display behavior. Measuring accuracy requires real provider usage. The browser examples in the README use the actual UI component with anonymized test counts.
 - `npm run bench` evaluates 84 labeled tasks, covering 273 required capability occurrences across seven suites. All 273 were retained. Six tasks kept the full catalog. Keeping everything counts as retaining capabilities.
 - The labels check availability. They do not establish that a model will choose the right tool, that tool calls will succeed, or that every language or newly installed plugin will be recognized.
 - The 0.3 PTC adapter reads matching argument and output maps. The 0.4 alpha adapter recognizes per-tool signatures. Unrecognized declarations can leave the panel without a tool count.
@@ -22,13 +22,46 @@ The offline integration suite uses installed DSH modules, in-memory sessions and
 - 覆盖外部消息翻译、翻译后导出表格、查股价后发邮件和只点名一个 MCP 工具。连续追问会检查保留的能力，切换任务时检查是否混入上轮工具。模型能看见工具，并不保证它会选对操作或参数。
 - The PTC checks verify that fixed declarations stay available and identical optional schemas can share types. Stable prefixes can help cache reuse. The provider determines actual cache hits.
 
-## v0.15.0 · 实测输入 / Measured input
+## v0.15.0 · PTC 正式版对照 / Release comparison
 
-![Full and routed token totals for five tasks per mode](benchmark.svg)
+![PTC input across 11 cases for each build](benchmark.svg)
+
+同一真实模型与 DSH 0.3.0-rc.5，使用 48 个模拟业务工具和 20 条技能摘要。三版各跑 11 组，查价和追问导出各跑三次，另测翻译、PDF 提取、建模、翻译后导出和查价后等候邮件地址。每组统计至翻译完成或首次正确调用目标业务工具，含技能读取与参数被拒后的重试。无用量回执的网络重试不计入。
+
+| 版本 / Build | 输入 / Input tokens | 模型请求 / Requests | 参数被拒 / Rejections | 缓存读取 / Cached input | 通过 / Passed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| v0.14.1 | 35,023 | 21 | 2 | 8,448 | 11/11 |
+| v0.15.0 初版 / Candidate | 30,822 | 20 | 1 | 10,624 | 11/11 |
+| **v0.15.0 正式版 / Release** | **28,644** | **19** | **0** | **1,280** | **11/11** |
+
+| 分组 / Input by group | v0.14.1 | Candidate | Release |
+| --- | ---: | ---: | ---: |
+| 查价与导出 1 · Quote and export 1 | 10,255 | 6,297 | 6,241 |
+| 查价与导出 2 · Quote and export 2 | 8,276 | 8,159 | 6,244 |
+| 查价与导出 3 · Quote and export 3 | 6,380 | 6,295 | 6,244 |
+| 翻译 · Translation | 1,159 | 1,159 | 1,159 |
+| 提取文字 · PDF | 1,348 | 1,348 | 1,343 |
+| 建模 · 3D model | 1,446 | 1,446 | 1,423 |
+| 翻译后导出 · Translate to Excel | 2,837 | 2,828 | 2,818 |
+| 查价后等待 · Quote before email | 3,322 | 3,290 | 3,172 |
+
+正式版比旧版少用 **18.2%**，比初版候选少用 **7.1%**。其中有重试次数和服务端计数波动的影响。第三轮三版均请求四次，这一轮正式版比旧版少用 **2.1%**。缓存读取差异大，不能从总输入直接推算费用。
+
+The same live model used an isolated DSH registry with 48 simulated operations and 20 skill summaries. The three quote-to-export rounds rotated build order. The harness followed the catalog rules, retained the previous catalog and summarized prior skill reads beside a simulated quote. We counted reported input through the translation or first correct business call, including skill reads and parameter retries. Unmetered network retries were excluded. Results measure selection and arguments, with no real trading, mail or CAD effects. The workbook check used an in-memory round trip.
+
+All three builds passed 11 checks. Total input fell 18.2% from v0.14.1 and 7.1% from the first candidate. Part of that difference came from fewer retries. In round three, each build made four requests and the reduction from v0.14.1 was 2.1%. Cache reads and provider counters varied. The test cannot establish a general cost reduction.
+
+In a separate local replay of 420 assemblies per build and mode, median / p95 PTC assembly times were 1.30 / 1.84 ms, 1.27 / 1.75 ms and 1.29 / 1.71 ms respectively. Standard declarations and skill catalogs matched the candidate. These timings exclude model and network latency.
+
+## v0.15.0 初版候选与全量对照 / Earlier candidate vs full catalog
+
+下列数据保留初版候选的原始测试。脚本当时将技能设为可选，和宿主的技能规则有冲突。上面的正式版对照已统一规则。标准模式的筛选结果保持不变。
+
+The following measurements predate the final PTC change. The earlier script called skills optional even when host guidance required them. The release comparison above removed that conflict. A separate replay of that earlier script measured 6,724 / 2,903 / 4,305 tokens for the three builds on the quote-and-export pair. Those counts are excluded from the release comparison.
 
 同一真实模型，DSH 0.3.0-rc.5 隔离环境，48 个模拟业务工具、20 条技能摘要。与全量相比，标准模式累计输入减少 **83.2%**，PTC 减少 **77.1%**。与 v0.14.1 相比，首轮标准模式少用 2,942 tokens，PTC 多用 6,578 tokens。下表保留首轮全部结果，每项各跑一次。
 
-| 模式 / Mode | 任务 / Task | 全量 / Full | v0.14.1 | v0.15.0 |
+| 模式 / Mode | 任务 / Task | 全量 / Full | v0.14.1 | v0.15.0 初版 |
 | --- | --- | ---: | ---: | ---: |
 | Standard | 翻译 · Translation | 4,204 | 466 | 466 |
 | Standard | 股价 · Stock price | 15,432 | 2,511 | 1,451 |
@@ -54,11 +87,11 @@ The offline integration suite uses installed DSH modules, in-memory sessions and
 | 模式 / Mode | 版本 / Build | 首轮 / First | 复测 1 / Repeat 1 | 复测 2 / Repeat 2 |
 | --- | --- | ---: | ---: | ---: |
 | Standard | v0.14.1 | 7,709 / 4 | 3,447 / 4 | 2,686 / 3 |
-| Standard | v0.15.0 | 4,767 / 4 | 3,368 / 4 | 3,368 / 4 |
+| Standard | v0.15.0 初版 | 4,767 / 4 | 3,368 / 4 | 3,368 / 4 |
 | PTC | v0.14.1 | 2,933 / 2 | 2,933 / 2 | 2,933 / 2 |
-| PTC | v0.15.0 | 9,511 / 3 | 16,111 / 4 | 2,903 / 2 |
+| PTC | v0.15.0 初版 | 9,511 / 3 | 16,111 / 4 | 2,903 / 2 |
 
-v0.15.0 的 PTC 查价首步少了 61 个字符，追问少了 87 个字符（技能目录减少 126，导出参数提示增加 39）。两版业务工具集合一致。首轮新版先读技能，旧版直接查价。同一版本、相同请求的服务端计数也有波动。**目录变短不保证每次请求更便宜，尤其是 PTC。**
+v0.15.0 初版的 PTC 查价首步少了 61 个字符，追问少了 87 个字符（技能目录减少 126，导出参数提示增加 39）。两版业务工具集合一致。首轮新版先读技能，旧版直接查价。同一版本、相同请求的服务端计数也有波动。**目录变短不保证每次请求更便宜，尤其是 PTC。**
 
 The table shows input tokens / model requests for the quote and follow-up together. Both versions kept the same operations. Tool use and reported usage varied even with unchanged initial payloads. There is no reliable per-version savings rate from this small sample. Characters, provider input, estimated savings and billed cost are different measures.
 

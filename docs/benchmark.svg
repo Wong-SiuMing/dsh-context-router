@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 374" width="960" height="374" role="img" aria-labelledby="title desc">
-<title id="title">Input tokens up to the first target tool call across five tasks per mode in v0.15.0</title>
-<desc id="desc">Standard used 39,526 input tokens in full and 6,653 with routing. PTC used 58,802 input tokens in full and 13,455 with routing.</desc>
+<title id="title">PTC input tokens across 11 cases per build</title>
+<desc id="desc">Input fell from 35,023 in v0.14.1 to 28,644 in v0.15.0. All 11 checks passed in each build. Model requests fell from 21 to 19.</desc>
 <defs>
   <linearGradient id="surface" x2="100%" y2="55%">
     <stop stop-color="#090d28"/>
@@ -20,22 +20,27 @@
 <rect width="960" height="374" rx="20" fill="url(#surface)"/>
 <rect width="960" height="374" rx="20" fill="url(#glow)"/>
 <g font-family="Segoe UI,Arial,sans-serif" fill="#f3f5ff">
-<text x="36" y="49" font-weight="600" font-size="26">Input tokens · 5 tasks per mode</text>
-<g font-size="16"><rect x="667" y="33" rx="3" width="16" height="16" fill="#939dca"/><text x="692" y="47">Full</text><rect x="767" y="33" rx="3" width="16" height="16" fill="url(#routed)"/><text x="792" y="47">Routed</text></g>
-<path d="M36 75h888M36 193h888M36 311h888" stroke="#ffffff" stroke-opacity=".16"/>
-<g transform="translate(36 96)">
-<text x="0" y="45" font-size="21" font-weight="600">Standard</text>
-<rect x="136" y="4" width="327" height="25" rx="5" fill="#939dca"/>
-<rect x="136" y="45" width="55" height="25" rx="5" fill="url(#routed)"/>
-<g font-size="17"><text x="476" y="23">39,526</text><text x="204" y="64">6,653</text></g>
-<text x="884" y="39" text-anchor="end" font-size="29" font-weight="700" fill="#91dfff">−83.2%</text><text x="884" y="63" text-anchor="end" font-size="15" fill="#c5ceef">input tokens</text>
+<text x="36" y="51" font-weight="600" font-size="27">PTC input tokens</text>
+<text x="922" y="51" text-anchor="end" font-size="18" fill="#c5ceef">11 cases per build  ·  All passed</text>
+<path d="M36 78h888M36 298h888" stroke="#ffffff" stroke-opacity=".16"/>
+<g transform="translate(36 110)">
+<text y="22" font-size="20" font-weight="600">v0.14.1</text>
+<rect x="171" width="450" height="30" rx="6" fill="#919bc9"/>
+<text x="637" y="22" font-size="20" font-weight="600">35,023</text>
+<text x="886" y="22" text-anchor="end" font-size="18" fill="#c5ceef">21 requests</text>
 </g>
-<g transform="translate(36 214)">
-<text x="0" y="45" font-size="21" font-weight="600">PTC</text>
-<rect x="136" y="4" width="486" height="25" rx="5" fill="#939dca"/>
-<rect x="136" y="45" width="111" height="25" rx="5" fill="url(#routed)"/>
-<g font-size="17"><text x="635" y="23">58,802</text><text x="260" y="64">13,455</text></g>
-<text x="884" y="39" text-anchor="end" font-size="29" font-weight="700" fill="#91dfff">−77.1%</text><text x="884" y="63" text-anchor="end" font-size="15" fill="#c5ceef">input tokens</text>
+<g transform="translate(36 174)">
+<text y="22" font-size="20" font-weight="600">First candidate</text>
+<rect x="171" width="396" height="30" rx="6" fill="#aaa3f6"/>
+<text x="583" y="22" font-size="20" font-weight="600">30,822</text>
+<text x="886" y="22" text-anchor="end" font-size="18" fill="#c5ceef">20 requests</text>
 </g>
-<text x="36" y="348" font-size="16" fill="#c5ceef">v0.15.0  ·  DSH 0.3.0-rc.5  ·  One model  ·  Simulated tools  ·  One run per task  ·  Results vary</text>
+<g transform="translate(36 238)">
+<text y="22" font-size="20" font-weight="600">v0.15.0</text>
+<rect x="171" width="368" height="30" rx="6" fill="url(#routed)"/>
+<text x="555" y="22" font-size="20" font-weight="600">28,644</text>
+<text x="886" y="22" text-anchor="end" font-size="18" fill="#c5ceef">19 requests</text>
+</g>
+<text x="36" y="345" font-size="18" fill="#c5ceef">DSH 0.3.0-rc.5  ·  One model  ·  Simulated tools  ·  Results vary</text>
+<text x="922" y="346" text-anchor="end" font-size="24" font-weight="700" fill="#91dfff">−18.2% vs v0.14.1</text>
 </g></svg>
