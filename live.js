@@ -236,6 +236,10 @@ function readIntent(domain,q) {
   // A completed quote update between punctuation marks is a status report.
   // Preserve the update guard for commands and mixed tasks.
   if(domain==="finance") q=q?.replace(/(^|[，,。；;])\s*(?:行情|报价|价格)已(?:经)?更新\s*(?=[，,。；;！!]|$)/g,"$1")
+  // Treat a completed change followed by a fresh search as a read.
+  // An imperative to update or a second action still vetoes narrowing.
+  if(domain==="notes" && !/(?:请|先|把|帮|需要|去).{0,8}更新/.test(q) && /(?:重新|再)(?:检索|搜索|查找|搜一下)/.test(q))
+    q=q.replace(/(?:已(?:经)?更新(?:过)?了|更新过了)(?=[，,。；;])/gu,"")
   if(!q || /分红|股息|日历|除权|降雨|空气质量|拆分|合并|预览|链接|并列出|列出所有|指定|拒绝|未授权|不许|不要|不用|无需|禁止|仅用|只用|调用|插件|技能|mcp__|[$@]|发给|发送|写入|删除|发布|创建|更新|保存|导出|同步|下单|转发|编辑|修改|添加|下载|上传|生成|然后|顺便|另外|并且|同时|以及|标记|归档|转移|移动|并发|新建|回复邮件|汇款|转账|购买|付款|执行|\b(?:don't|without|only use|send|delete|edit|save|post|create|then|also|calendar|forecast|dividends|rain|preview|merge|split|link|list)\b/i.test(q)) return
   // A draft or reply after a lookup is a separate operation. Quoted
   // search subjects have already been removed by requestRoute.
@@ -263,7 +267,7 @@ function focusRead(plan,r) {
     if(exports.length===1) plan.sheetTool=exports[0]
     if(exports.length===1 && r.linkedTools?.size && !r.gap && !r.extra.size && /^[a-zA-Z_][a-zA-Z0-9_.-]{0,95}$/.test(exports[0]))
       r.exportBinding=exports[0]
-    if(exports.length===1 && (r.linkedTools?.size || r.supplied)) plan.selected=plan.selected.filter(n=>{
+    if(exports.length===1 && (r.linkedTools?.size || r.supplied || r.quoteTable && !r.gap && !r.extra.size)) plan.selected=plan.selected.filter(n=>{
       if(r.linkedTools?.has(n) || r.extra.has(n) || n===exports[0] || lifecycle.test(n)) return true
       if(r.supplied && !/^(?:xlsx|sheet|spreadsheet)_(?:chart|convert)$/.test(n)) return true
       if(!/(?:^|[._-])(?:calendar|dividends|chart|convert)(?:$|[._-])/i.test(n)) return true
@@ -305,9 +309,42 @@ function exportField(definition) {
   } catch { return }
 }
 
+// Keep a few short lookup declarations stable across topic changes.
+// This only relaxes our own filter. Rebuild from the *current* scoped
+// registry on every capture. Never carry a schema or a write receipt.
+// Use whole operation names, not suffixes like mark_as_read or reset_now.
+const lookupName=/^(?:search|find|lookup|price|quote|history|historical|kline|current|now|read|extract)$/i
+const localLookup=/^(?:(?:notes?|mail|inbox|siyuan|docs?|files?|contacts?|calendar)[._-](?:search|find|lookup)|(?:stock|equity|market|fund|etf|index|fx|crypto)[._-](?:price|quote|history|historical|kline)|weather[._-](?:current|now)|(?:pdf|docx|xlsx|sheet|csv)[._-](?:read|extract))$/i
+function stableLookups(plan,r,before) {
+  if(!r.domain || r.strictMenu || r.expanded || r.gap || r.skip || before.length<24) return
+  const optional=before.filter(t=>facts(t).optional)
+  if(optional.length<24) return
+  const helpers=new Set(optional.filter(t=>facts(t).helper).map(t=>facts(t).server))
+  const pool=[]
+  for(const t of optional) {
+    const {name,server}=facts(t)
+    if(t.annotations?.readOnlyHint===false || t.annotations?.destructiveHint===true) continue
+    if(server ? helpers.has(server) || !lookupName.test(name.slice(server.length+7)) : !localLookup.test(name)) continue
+    let size
+    try {
+      size=name.length+t.description.length+JSON.stringify(t.parameters).length
+    } catch {continue}
+    if(size<=600) pool.push({name,size})
+  }
+  // Bound both size and share independently of the query. Registry order
+  // stays intact. Extra declarations never become task or skill targets.
+  pool.sort((a,b)=>a.size-b.size || (a.name<b.name?-1:1))
+  let budget=3600
+  for(const {name,size} of pool.slice(0,Math.min(10,Math.floor(optional.length/3)))) {
+    if(size>budget) break
+    budget-=size
+    if(plan.deny.delete(name)) plan.stable=true
+  }
+}
+
 // Normalize only the routing probe, never the original DSH message. Reuse
-// the history classifier's action exclusions and keep PTC declarations intact.
-function nativeRecall(agent,message) {
+// the history classifier's action exclusions in both registry modes.
+function historyRecall(message) {
   if(message?.content?.length!==1 || message.content[0]?.type!=="text") return
   const raw=message.content[0].text
   if(typeof raw!=="string" || raw.length>240) return
@@ -315,8 +352,7 @@ function nativeRecall(agent,message) {
   if(!match || !/(?:多少|几|什么|哪|差额|相差|合计|分别是)/.test(match[1]) ||
      /预[订定]|预约|提醒|预设|预留|转给|订票|补充|联系|帮忙|安排|核验|记录到|记住|推送|转发|分享|发到|发出|校验|下单|通知|执行|重算|再做|存到|申请|寄出|打印|上传|下载|复制|粘贴|渲染|写一|检索|刷新|外部|实时|获取|同步|使用|接入|[a-z]{6,}/i.test(match[1])) return
   const probe=requestRoute([{...message,content:[{...message.content[0],text:"只根据前文回答，"+match[1]}]}])
-  if(probe.domain==="chat" && probe.independent && probe.contextual &&
-     !agent.ctx.tools.getAll(agent).some(t=>t.name==="run_code")) return probe
+  if(probe.domain==="chat" && probe.independent && probe.contextual) return probe
 }
 
 function capture(r,text="") {
@@ -335,7 +371,9 @@ function capture(r,text="") {
     if (before.some(x=>!x?.name || typeof x.description!=="string") || new Set(before.map(x=>x.name)).size!==before.length) return
     const handoff=r.handoff && !r.extra.size && before.some(t=>t.name==="present") &&
       priorExport(agent.session,r.handoff,r.handoff.tool,r.turn,ptc)
-    if(handoff && !r.domain) r.domain="spreadsheet"
+    // A verified present-only request no longer needs the data source's
+    // entire domain. Keep any linked helpers for the check below.
+    if(handoff) r.domain="spreadsheet"
     const plan=toolPlan(before,r.domain,text,r.tools.filter(n=>!r.extra.has(n)),r.extra)
     if (!plan.active) {
       // A valid plain-text request without a routing match can still share
@@ -346,7 +384,8 @@ function capture(r,text="") {
     // A confirmed, explicitly requested present-only handoff can keep the
     // fixed tool set. Never hide an unknown helper or a requested expansion.
     if(handoff &&
-       plan.selected.every(n=>n===r.handoff.tool || /^(?:xlsx|sheet|spreadsheet)_(?:chart|convert|read)$/.test(n))) {
+       plan.selected.every(n=>n===r.handoff.tool || /^(?:xlsx|sheet|spreadsheet)_(?:chart|convert|read)$/.test(n) ||
+        r.linkedTools?.has(n) && /^(?:stock|equity|market)_(?:price|quote|history|historical|kline)$/.test(n))) {
       for(const name of plan.selected) plan.deny.add(name)
       plan.selected=[]
       // present is fixed, so it never appears in selected. It is still
@@ -356,7 +395,8 @@ function capture(r,text="") {
     focusRead(plan,r)
     if(r.exportBinding && r.filenameOnly && !r.supplied)
       plan.exportField=exportField(before.find(t=>t.name===r.exportBinding))
-    r.pinnedSkill=ptc && before.some(t=>t.name==="skill")
+    if(!ptc) stableLookups(plan,r,before)
+    r.pinnedSkill=(ptc || plan.stable) && before.some(t=>t.name==="skill")
     r.plan=plan;r.tools=plan.selected
     const deny=[...plan.deny]
     if (!deny.length) return
@@ -530,7 +570,7 @@ const typePrefix="context-router:ptc-type:"
 const activeSdk=sdkOpening+"type ToolName=keyof PtcBase"
 const endFence="\n\x60\x60\x60"
 const typeLine="\n\ntype ToolName = keyof ToolOutputMap\n\n"
-const skillRule="Before acting on a required skill, inspect its full instructions in run_code and read them before calling business tools. Do not batch a first skill load with the task. Reuse complete, current instructions already visible unless a reload is requested or required."
+const skillRule="Before acting on a required skill, inspect it in full. Do not batch a first skill load with the task. Reuse complete, current instructions unless a reload is required or requested. Keep code and descriptions brief. For one call prefer inspect(await tools.name(args))."
 
 // Fold only generated whitespace. Keep quoted strings, comments and line
 // comment terminators verbatim, including descriptions on nested fields.
@@ -579,7 +619,7 @@ function splitTypes(guide,header,pairs,sections,hint) {
   for(const pair of pairs) (fixed.has(pair[0].name)?core:more).push(pair)
   if(!core.length || !header.includes(typeLine) || sections.some(s=>s.name?.startsWith(typePrefix)))return
   if(core.some(([x])=>x.name==="skill"))guide+="\n\n"+skillRule
-  const explanation="Use only current ToolName bindings: PtcBase plus the latest extras. All other signatures are inactive. Updated types replace earlier ones."
+  const explanation="Only current ToolName bindings are active (PtcBase plus latest extras). New types replace old ones."
   const start=guide+"\n\n"+explanation+"\n\x60\x60\x60ts\n"
   const built=typeTable(core,"F"),extra=typeTable(more,"P")
   const visible="interface PtcIn extends PtcBase{}\ntype ToolArgsMap=Pick<PtcIn,ToolName>;\ntype ToolOutputMap=Pick<PtcOut,ToolName>;"
@@ -888,7 +928,9 @@ export function routeCatalog(decision,r,messages) {
   }
   if(warm && prior.source.routerTotal===source.entries.length && !prior.source.incomplete &&
      prior.source.form==="catalog" && r.skills.length &&
-     (r.reuse || r.plan?.target || r.sheetExport || r.existingFile)) {
+     (r.reuse || r.plan?.target || r.sheetExport || r.existingFile ||
+      (r.estimateMode==="ptc" || r.plan?.stable) && !r.gap && !r.extra.size &&
+      cat.source.entries.every(e=>prior.source.entries.some(old=>old.name===e.name)))) {
     const old=prior.source.entries
     const names=old.map(e=>e.name)
     const merged=new Set([...names,...r.visibleSkills])
@@ -1114,7 +1156,9 @@ function visibleLoad(session,name) {
 function handoffOnly(text) {
   const request=text.replace(/[，,；;。！!]\s*(?:成功后|完成后|交付后)?(?:请)?(?:只|仅)(?:需)?(?:回复|返回|输出)\s*(?:“[^”\r\n]{1,32}”|"[^"\r\n]{1,32}"|「[^」\r\n]{1,32}」)[。！.!]?$/u,"")
   const action=request.replace(/[，。！,;；\s]*(?:请)?(?:不要|不用|无需|别)重新(?:做|建|生成)[。！.!]?$/u,"")
-  return action!==request && /^(?:现在|请|麻烦|只|直接|帮我|用|使用|调用|\s)*present\s*(?:工具)?\s*(?:把|将)?(?:刚才|刚刚|之前|已|刚|上面)(?:已|刚)?生成的?\s*(?:excel|xlsx)?\s*(?:文件|表格|工作簿)\s*(?:交付|提供下载)(?:给我)?(?:一次)?$/u.test(action)
+  if(action===request) return false
+  if(/^(?:现在|请|麻烦|只|直接|帮我|用|使用|调用|\s)*present\s*(?:工具)?\s*(?:交付|提供下载)(?:给我)?(?:刚才|刚刚|之前|上面)(?:生成)?的\s*(?:excel|xlsx)(?:文件|表格|工作簿)?(?:[，, ]*仅?一次)?$/u.test(action))return true
+  return /^(?:现在|请|麻烦|只|直接|帮我|用|使用|调用|\s)*present\s*(?:工具)?\s*(?:把|将)?(?:刚才|刚刚|之前|已|刚|上面)(?:已|刚)?生成的?\s*(?:excel|xlsx)?\s*(?:文件|表格|工作簿)\s*(?:交付|提供下载)(?:给我)?(?:一次)?$/u.test(action)
 }
 
 // Check the current branch before reusing an export receipt. Do not infer file
@@ -1439,7 +1483,7 @@ export function mountRouting(ctx,meter,auto) {
       const selection=agent.model?.current()
       const follow=followUp(message)
       const allowed=++r.claims===1 && selection?.provider && selection?.model && !r.expanded
-      const {text,domain,independent,contextual,supplied,boundedRecap}=allowed && !follow ? nativeRecall(agent,message)??requestRoute([message]) : {text:"",domain:null}
+      const {text,domain,independent,contextual,supplied,boundedRecap}=allowed && !follow ? historyRecall(message)??requestRoute([message]) : {text:"",domain:null}
       const linked=allowed && !independent && (follow || dependency(text,domain))
       const recent=currentTask(agent.session,previous.get(agent.session))
       const last=!linked ? null : earlierTurn(text) ? resume(agent.session,1) : recent??resume(agent.session)
@@ -1466,8 +1510,13 @@ export function mountRouting(ctx,meter,auto) {
       const explicitRead=allowed && !follow && !inherited ? readIntent(domain,text) : null
       r.read=explicitRead
       r.linkedTools=inherited ? new Set(inherited.tools) : null
-      r.sheetExport=domain?.split("+").includes("spreadsheet") && r.exporting && /导出|整理成|保存为|\bexport\b/i.test(text) &&
+      r.sheetExport=domain?.split("+").includes("spreadsheet") && r.exporting && /导出|整理成|保存为|生成(?:一份|一个|一张)?(?:新的?)?\s*(?:excel|xlsx|电子表格|表格)|\bexport\b/i.test(text) &&
         !/图|转换|日历|分红|另|同时|顺便|并且|对比|比较|调用|技能|插件|chart|convert|calendar|dividend|mcp__|[$@]/i.test(text)
+      // A plain price table still needs both current and historical reads.
+      // Keep other finance operations for mixed or ambiguous exports.
+      r.quoteTable=!!(r.sheetExport && /^(?:finance\+spreadsheet|spreadsheet\+finance)$/.test(domain) &&
+        /股价|最新价|现价|昨收|收盘价/.test(text) &&
+        !/股息|行情日|除权|除息|派息|派发|红利|权益|分配|交易日|日期|假期|节假|休市|财报|事件|换算|转为|转成|绘制|图表|另外|并|然后|顺便|刷新|重新|查询|搜索|[$@]|[;；]/.test(text))
       if(domain==="mail" && /(?:按|根据|比).{0,15}邮件.{0,10}(?:人数|里|中)|人数比.{0,12}邮件/.test(text) &&
         /算|合计|总共/.test(text) && !/查|发|回信|改邮件|写|新建|草稿|标记|删除|转|归档|调用|使用|插件|技能|同时|另外|mcp__|[$@]/.test(text)) r.read="search"
       r.attempted=false;r.skillCall=null;r.blocked=false;r.mayCheck=!!explicitRead
@@ -1504,6 +1553,13 @@ export function mountRouting(ctx,meter,auto) {
       // query argument or result content is used to satisfy a new request.
       r.menuReceipt=recent?.read && !recent.unverified && recent.receipt!=null &&
         agent.session.surface?.nodes?.includes(recent.receipt) ? recent.receipt : null
+      // A calculation linked to a confirmed search can keep that lookup
+      // without reopening the server's write tools. No fresh result is assumed.
+      if(!domain && !follow && inherited?.read==="search" && r.menuReceipt!=null &&
+         !r.gap && !r.extra.size && /每(?:人|位|个|组|份)/.test(text) &&
+         /(?:合计|一共|总共).{0,8}(?:多少|几)/.test(text) &&
+         !/发|改|更新|删|写|办|转|提交|分享|保存|查|搜|检索|调用|安排|下单|创建|同步|添加|购买|支付|通知|提醒|执行|另外|顺便|同时|然后|并且|工具|插件|技能|[a-z_$@]/i.test(text))
+        r.read=inherited.read
       r.reuse=!!(related && !r.gap && r.menuReceipt!=null &&
         !/重新|再查|更新|复核|核实|最新|实时|换算汇率|refresh|recheck|latest/i.test(text))
       if(related) {
@@ -1512,8 +1568,9 @@ export function mountRouting(ctx,meter,auto) {
       if(r.gap && domain==="chat" && !/不用|无需|不必|仅用|只用|根据前文|根据上文/.test(text)) {
         r.domain=recent.domain;r.tools=recent.tools.slice();r.skills=recent.skills.slice()
       }
-      if(r.existingFile && !follow && !r.gap && (!r.domain || r.domain==="spreadsheet") &&
+      if(r.existingFile && !follow && !r.gap && (!domain || domain==="spreadsheet") &&
          handoffOnly(text)) r.handoff=sheets.get(agent.session)
+      r.strictMenu=!allowed || follow || /mcp__|禁止|禁用|不得|不许|不要调用|不要使用|不调用|不用工具|无需工具|不使用工具|仅可|只能用|仅使用|仅限|\b(?:only use|use only|do not use|never use)\b/i.test(text)
       capture(r,text)
       // Only close a self-contained restatement already vetted by localAnswer.
       // Do not change the visible tool schema or carry this into the next turn.
@@ -1575,7 +1632,7 @@ export function mountRouting(ctx,meter,auto) {
       }
       if(hint) charge(hint)
       const routed=routeCatalog(decision,r,messages)
-      if(initial && ptc && !r.existingFile && !r.reuse &&
+      if(initial && r.pinnedSkill && !r.existingFile && !r.reuse &&
          ((!hint && !r.exporting) || (r.filenameOnly && r.sheetExport && !r.missingFile))) {
         let skill
         try {skill=await admitSkill(r,routed,signal)} catch { /* keep normal skill loading */ }

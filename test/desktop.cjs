@@ -958,9 +958,9 @@ async function verifyRoot(ptc) {
     const resumed=await step(187,1,"搜索邮箱里的报名邮件")
     assert(resumed.entries.includes("mcp__mail__search"))
     end(187)
-    if(!ptc){
+    {
       for(const prefix of ["只凭聊天记录，","仅基于当前对话历史，","只根据上面的对话，"]){
-        fresh("native-history")
+        fresh("scoped-history")
         start(188)
         const past=await step(188,1,prefix+"邮件里提到的报名人数是多少？")
         assert(!past.entries.includes("mcp__mail__search"))
@@ -1096,6 +1096,73 @@ async function verifyRoot(ptc) {
       assert((await active(1)).changes.includes(prefix+name))
       restore()
       all.pop()
+    }
+    // The stable lookup set is bounded and rebuilt from live registrations.
+    // Extra declarations must neither preload unrelated skills nor prevent
+    // a later expansion. Explicit MCP bindings retain their narrow scope.
+    if(!ptc){
+      fresh("stable-lookups")
+      const names=["mcp__archive__find","mcp__archive__mark_as_read","mcp__archive__execute_query",
+        "mcp__archive__archive_now","mcp__archive__write","mcp__large__search","mcp__events__search",
+        ...Array.from({length:14},(_,i)=>"spare_"+i)]
+      const drop=names.map(name=>c.tools.register(defineTool({name,
+        description:name==="mcp__large__search"?"long ".repeat(140):name,parameters:{},
+        output:{schema:{type:"string"},render:()=>[]},execute:async()=>assert.fail("fixture only")})))
+      all.push(...names)
+      const active=async(n,text="你好")=>{
+        start(n)
+        const result=await step(n,1,text)
+        end(n)
+        return result
+      }
+      const basic=await active(1)
+      assert.deepEqual(basic.entries.filter(x=>names.includes(x)),[names[0],names[6]])
+      assert(!basic.entries.includes("mcp__mail__search")) // requires connect
+      assert(!basic.entries.includes("export_sheet"))
+      assert.equal(basic.admitted.length,0)
+      assert.deepEqual((await active(2,"查询股票最新股价")).entries,basic.entries)
+      const revoke=scope.ctx.tools.restrict({deny:[names[0]]})
+      all.splice(all.indexOf(names[0]),1)
+      assert(!(await active(3)).entries.includes(names[0]))
+      revoke()
+      all.push(names[0])
+      assert.deepEqual((await active(4)).entries,basic.entries)
+      const exact=await active(5,"调用 "+names[4])
+      assert.deepEqual(exact.entries.filter(x=>names.includes(x)),[names[4]])
+      start(6)
+      const first=await step(6,1,"你好",async expand=>{
+        assert.match(await expand({query:names[4]}),/Added 1/)
+      })
+      assert(!first.entries.includes(names[4]))
+      const next=await step(6,2)
+      assert(next.entries.includes(names[0]) && next.entries.includes(names[4]))
+      end(6)
+      const added="mcp__books__lookup"
+      const remove=c.tools.register(defineTool({name:added,description:added,parameters:{},
+        output:{schema:{type:"string"},render:()=>[]},execute:async()=>assert.fail("fixture only")}))
+      all.push(added)
+      assert((await active(7)).entries.includes(added))
+      remove()
+      all.pop()
+      assert.deepEqual((await active(8)).entries,basic.entries)
+      // A stable declaration does not confer any skill permission.
+      for(const permitted of [true,false]) {
+        fresh("stable-admission-"+permitted)
+        c.skills.get=async(name,options)=>{
+          assert.equal(options.scope,agent)
+          assert.equal(name,"mail")
+          const item=structuredClone(skills.find(s=>s.name===name))
+          item.invocation.modelInvocable=permitted
+          return {...item,provider:"fixture",content:"complete fixture instructions"}
+        }
+        const lookup=await active(1,"搜索邮箱里的报名邮件")
+        assert(lookup.entries.includes("mcp__mail__search"))
+        assert.deepEqual(lookup.admitted.map(m=>m.source.name),permitted?["mail"]:[])
+        assert.equal((await active(2,"搜索邮箱里的报名邮件")).admitted.length,0)
+        delete c.skills.get
+      }
+      for(const off of drop) off()
+      all.splice(-names.length)
     }
     fresh("companions")
     start(190)
@@ -1237,7 +1304,7 @@ async function verifyRoot(ptc) {
     assert.equal(allowedTitle.recap.length,0)
     end(210)
     {
-      const variants=["xlsx_read","xlsx_chart","xlsx_convert"]
+      const variants=["xlsx_read","xlsx_chart","xlsx_convert","stock_calendar","stock_dividends"]
       const dispose=variants.map(name=>c.tools.register(defineTool({name,description:"Excel "+name,parameters:{},
         output:{schema:{type:"string"},render:()=>[]},execute:async()=>"ok"})))
       all.push(...variants)
@@ -1251,6 +1318,17 @@ async function verifyRoot(ptc) {
       const requested=await step(2,1,"请用 Excel 制表并生成图表，同时做格式转换")
       assert(requested.entries.includes("xlsx_chart") && requested.entries.includes("xlsx_convert"))
       end(2)
+      fresh("price-table")
+      start(3)
+      const flat=await step(3,1,"把股票代码、最新价和昨收生成一个 Excel，回复文件名。")
+      for(const name of ["stock_price","stock_history","export_sheet","xlsx_read"])assert(flat.entries.includes(name),name)
+      for(const name of ["stock_calendar","stock_dividends","xlsx_convert","xlsx_chart"])assert(!flat.entries.includes(name),name)
+      end(3)
+      fresh("price-table-related")
+      start(4)
+      const detailed=await step(4,1,"把股票最新价、分红和交易日历整理成 Excel。")
+      assert(detailed.entries.includes("stock_calendar") && detailed.entries.includes("stock_dividends"))
+      end(4)
       for(const remove of dispose)remove()
       all.splice(-variants.length)
     }
@@ -1301,6 +1379,11 @@ async function verifyRoot(ptc) {
         if(kind==="ok") assert.equal(only.skills,undefined,"delivery must not re-admit a companion guide")
         end(212)
         if(kind==="mixed") continue
+        start(213)
+        const alternate=await step(213,1,"请用 present 交付刚才的 Excel，仅一次，不要重新生成。完成后只回复“成功”。")
+        assert(alternate.entries.includes("present"))
+        assert.equal(alternate.entries.includes("export_sheet"),kind!=="ok",kind)
+        end(213)
       }
       if(kind==="unattempted"){
         start(212)
@@ -1309,11 +1392,11 @@ async function verifyRoot(ptc) {
         assert.deepEqual(direct.filename[0].content,initial.filename[0].content)
         end(212)
       }
-      start(213)
-      await step(213,1,"查苹果股票最新股价")
-      end(213)
       start(214)
-      const again=await step(214,1,exportTask+"。只回复文件名。")
+      await step(214,1,"查苹果股票最新股价")
+      end(214)
+      start(215)
+      const again=await step(215,1,exportTask+"。只回复文件名。")
       assert(again.entries.includes("export_sheet"))
       assert.equal(again.filename.length,1)
       const body=again.filename[0].content[0].text
@@ -1322,7 +1405,7 @@ async function verifyRoot(ptc) {
       assert.equal(body.includes("from this call only"),kind==="ok")
       assert(!body.includes("42.15"))
       assert(body.includes("Report any failure"))
-      end(214)
+      end(215)
     }
     {
       assert.equal(skills.pop().name,"xlsx-guide")

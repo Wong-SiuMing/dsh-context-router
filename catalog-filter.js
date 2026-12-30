@@ -216,6 +216,12 @@ function routeText(messages) {
   // A negative output constraint is not a request to load that domain.
   const beforeExclusion=q
   q=q.replace(/[，,。](?:请)?(?:不要|别)(?:混入|包含|提及|写入)(?:股票|行情|天气|邮件|笔记)(?:信息|内容|数据)?[。！!]?$/u,"")
+  // A history-only handoff can exclude more than one topic. Require a
+  // complete exclusion list and pass the requested content through all
+  // normal action, source and freshness checks before closing the route.
+  const summary=/^(?:请)?(?:仅|只)(?:根据|基于|依据|按|用)(?:前面的聊天|前文|上文|对话记录|聊天记录|本次对话)[，,]\s*(?:请)?(?:简要|简单)?(?:交接|总结|概括|回顾)([^。！？!?；;]{2,100})[，,](?:不要|别)(?:混入|包含|提及|写入)(?:股票|行情|天气|邮件|笔记)(?:(?:和|与|及|、)(?:股票|行情|天气|邮件|笔记))+(?:信息|内容|数据)?[。！!]?$/u.exec(q)
+  if(summary && localAnswer("根据前文，写一条交接摘要，包含"+summary[1]))
+    return {q,domain:"chat",contextual:true,independent:true,boundedRecap:true}
   // A single quoted operand cannot name an external source or a second task.
   const operand=inlineTranslation.exec(q)?.[1]?.trim()
   if(operand && /^(?:“[^”]+”|「[^」]+」|"[^"]+"|'[^']+')$/u.test(operand)) return {q,domain:"chat"}

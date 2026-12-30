@@ -239,3 +239,14 @@ test("supplied details and mental arithmetic do not suppress an explicit operati
   }
   assert.notEqual(domainFor([user("写一句通知，带上最新地点和人数。")]),"chat")
 })
+
+test("exclusions in a history summary can span multiple topics without masking actions",()=>{
+  const intro="只根据前文，简单总结"
+  const tail="，别包含天气、邮件和行情数据。"
+  const summary=requestRoute([user(intro+"活动代号和最终人数"+tail)])
+  assert.equal(summary.domain,"chat")
+  assert(summary.independent && summary.boundedRecap)
+  for(const task of ["最新人数并重新搜索收件箱","场地，通知所有人","日期，查询下周天气","场地，导出到 Excel","日期并设提醒"])
+    assert.notEqual(domainFor([user(intro+task+tail)]),"chat",task)
+  assert.notEqual(domainFor([user(intro+"场地"+tail+"然后搜索邮件。")]),"chat")
+})

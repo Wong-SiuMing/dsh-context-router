@@ -1,6 +1,6 @@
 ![DSH Context Router filters six sample tools down to Quotes for a stock price request, then adds Sheets for an Excel follow-up.](docs/overview-en.png)
 
-[简体中文](README.md) · **[Download the latest release](https://github.com/Wong-SiuMing/dsh-context-router/releases/latest)** · [Install](#install) · [Watch the demo](#three-turn-demo) · [Usage and calibration](docs/usage.md) · [Benchmarks](docs/benchmarks.md) · [MIT](LICENSE)
+[简体中文](README.md) · **[Download the latest release](https://github.com/Wong-SiuMing/dsh-context-router/releases/latest)** · [Install](#install) · [Watch the demo](#three-turn-demo) · [Prompt cache misses and costs](#prompt-cache-misses) · [Usage and calibration](docs/usage.md) · [Benchmarks](docs/benchmarks.md) · [MIT](LICENSE)
 
 **DSH Context Router** automatically selects plugin tools, MCP tools and skill summaries available in DeepSeek Harness before each request. Just describe what you want to do.
 
@@ -8,11 +8,11 @@
 
 Standard and PTC modes keep DSH permission checks in place. PTC built-ins stay available. Unclear tasks may keep the full catalog. The model can request missing tools with `context_router_expand`.
 
-**v0.16.5** separates PTC instructions, tool types and the active list of names. DSH can reuse unchanged declarations on the visible branch. Explicit requests for fresh data still go through the current host permissions.
+**v0.16.6** reduces [prompt cache misses](#prompt-cache-misses) when switching tools. In a long-conversation test with DeepSeek Flash, estimated costs fell **22.59% in Standard** and **27.02% in PTC** compared with the plugin disabled.
 
 ## Install
 
-Source version 0.16.5 supports DSH 0.3.0-rc.4 / 0.3.0-rc.5 / 0.4.0-alpha.1. Use a Node.js version supported by your DSH release.
+Source version 0.16.6 supports DSH 0.3.0-rc.4 / 0.3.0-rc.5 / 0.4.0-alpha.1. Use a Node.js version supported by your DSH release.
 
 ### 1. Initialize a separate Web profile
 
@@ -78,6 +78,31 @@ Both requests must finish without tool calls. If omitted tools and skills total 
 
 Provider input includes history and cache activity. Estimated savings cover omitted declarations, newly sent skill summaries and optional guidance. Treat this as an estimate of tokens saved, separate from billing. Missing records show a dash.
 
+## Prompt cache misses
+
+**How can fewer input tokens cost more?** Say you search your inbox, check the weather, then export a spreadsheet. If the tool list appears early in each request, changing that list can break the matching prefix. The provider may then count much of the unchanged conversation as uncached input. Your conversation history stays intact. [How DeepSeek matches cached prefixes](https://api-docs.deepseek.com/guides/kv_cache/)
+
+**Standard** keeps a small set of lookup declarations stable in large tool catalogs. In this test the number of times DSH sent the tool list fell from 71 to 36. The router still selects write tools by task and checks permissions at each step. **PTC** declares tools on demand and reuses valid types and skill catalogs on the current branch. Explicit refresh requests still trigger a fresh lookup.
+
+### v0.16.6 long conversations with DeepSeek Flash
+
+Each group ran four 28-turn conversations with the live model, 48 simulated business tools and 20 simulated skills. Both plugin versions passed all 112 strict checks in each mode.
+
+| Mode | Version | Total input | Cache hit rate | Uncached input | Est. cost (CNY) | vs. off |
+|---|---|---:|---:|---:|---:|---:|
+| Standard | Off | 1,831,906 | 96.47% | 64,610 | 0.15275 | Baseline |
+| Standard | v0.16.5 | 881,946 | 82.58% | 153,626 | 0.20591 | 34.80% more |
+| Standard | **v0.16.6** | **904,319** | **92.31%** | **69,503** | **0.11825** | **22.59% less** |
+| PTC | Off | 1,710,957 | 96.38% | 61,933 | 0.15173 | Baseline |
+| PTC | v0.16.5 | 1,105,098 | 95.45% | 50,250 | 0.11853 | 21.88% less |
+| PTC | **v0.16.6** | **1,051,224** | **95.32%** | **49,240** | **0.11074** | **27.02% less** |
+
+Compared with v0.16.5, Standard used 2.54% more total input, but uncached input fell 54.76% and estimated cost fell **42.57%**. PTC cost **6.58%** less, mostly because the model generated fewer output tokens.
+
+To check your own costs, price cached input, uncached input and output separately. We used model usage receipts and [DeepSeek’s off-peak CNY rates](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/) at test time. We did not verify account charges. Short chats, frequent tool changes and different provider caching policies can change the outcome. [Full results and a separate 32-turn stress test](docs/benchmarks.md)
+
+## Earlier releases
+
 ### v0.16.5 long conversations with DeepSeek Flash
 
 Each mode and build ran four 28-turn conversations. Both v0.16.4 and v0.16.5 passed 112/112 strict checks per mode. Input includes history and cache reads.
@@ -105,7 +130,7 @@ The full baseline and RC9 routing logic shipped in v0.16.3 ran in separate batch
 
 ## Data and permissions
 
-The router reads visible session context and agent registrations. It temporarily narrows declarations, respects existing permissions and never runs a requested tool on the user's behalf. It sends no telemetry. The local calibration cache holds a hash of the provider, model and mode, timestamps and numeric counters. Samples expire after 30 days. DSH and your provider still handle requests under their own settings. In PTC the model can receive eligible skill instructions directly. DSH may retain those instructions, catalogs, declarations and counters in session history. Redact private names and paths before sharing diagnostics.
+The router reads visible session context and agent registrations. It temporarily narrows declarations, respects existing permissions and never runs a requested tool on the user's behalf. It sends no telemetry. The local calibration cache holds a hash of the provider, model and mode, timestamps and numeric counters. Samples expire after 30 days. DSH and your provider still handle requests under their own settings. The model can receive eligible skill instructions directly in PTC and in Standard when the stable lookup set is active. DSH may retain those instructions, catalogs, declarations and counters in session history. Redact private names and paths before sharing diagnostics.
 
 If a capability is missing, name it explicitly or ask the model to use `context_router_expand`. See [usage and recovery](docs/usage.md).
 

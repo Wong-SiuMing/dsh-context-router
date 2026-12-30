@@ -20,6 +20,18 @@ Naming a single registered MCP binding keeps that binding and recognized lifecyc
 
 The router uses visible user turns to resolve references such as “two turns ago”. It can defer a companion guide with the same task summary as its primary skill. Identical summaries can hide different instructions, so explicitly naming the guide restores it. PTC hints for supported optional format fields leave validation unchanged.
 
+## 排查缓存击穿 · Diagnosing prompt cache misses
+
+标准模式下，如果上一轮与当前轮的历史基本相同，但未命中输入突然增加，可以先看高级观测里的声明列表。确认工具名称、参数、顺序或权限是否变化，再看系统提示和历史是否发生了更新或压缩。某一轮未命中增加本身不能证明是哪项变化造成的。
+
+从 v0.16.6 起，标准模式在可选工具至少 24 个时，按名称、说明和参数大小选出少量短查询声明。最多 10 个，且不超过可选工具的三分之一，单项上限 600 个字符，合计不超过 3,600 个字符。插件每步从当前可用工具重新计算，不缓存工具返回值。明确点名 MCP 绑定时仍按原规则选择。PTC 按需更新内部 SDK，不使用这组常驻查询声明。
+
+If uncached input jumps between turns with similar histories, compare the declarations in the advanced view. Check for changes in tool names, parameters, order or permissions. Also check for system prompt updates or history compaction. A spike alone cannot identify the cause.
+
+Starting with v0.16.6, Standard can keep a few short lookup declarations visible when at least 24 optional tools are available. The router selects up to 10 or one third of the optional tools, whichever is smaller. Names, descriptions and parameters count toward a 600-character limit per tool and a 3,600-character total. The router recomputes the set at each step and does not cache business results. Naming a specific MCP binding retains the existing narrow selection. PTC updates the internal SDK on demand without this persistent lookup set.
+
+[费用对照](../README.md#缓存击穿) · [Cost comparison](../README.en.md#prompt-cache-misses) · [完整实测 / Detailed results](benchmarks.md)
+
 ## PTC 声明复用 · PTC declaration reuse
 
 v0.16.5 在能识别的 DSH 0.3 双表格式下，按内容合并相同的类型，固定说明和可选工具签名分别交给宿主管理。每一步都从当前注册表重新计算可用名称。上下文压缩后由宿主重建当前声明。权限变更和工具签名更新仍然生效。0.4.0-alpha.1 的逐项签名沿用原处理方式。切换版本后，旧校准样本仍可影响面板估算。实际输入与缓存量直接取自回执。
@@ -32,13 +44,13 @@ For recognized DSH 0.3 input and output maps, v0.16.5 shares identical types and
 
 Before suggesting reuse, 0.16.4 checks the user message, call and successful result on the visible branch. PTC also requires an inner dispatch tied to its outer call. A success receipt establishes call status only. Working directory setup and the optional skill read share a 350 ms deadline. On timeout the usual host loading path remains available.
 
-- 标准模式可识别“只凭聊天记录，邮件里提到的报名人数是多少？”等回顾问题。明确只需复述已给定信息时，不为这一步额外扩展工具。下一轮若要核实新信息，请直接说明要查的来源。
-- PTC 在目标明确的单项读取或只需回复文件名的导出中，可经 DSH 当前可见的本地技能目录加载唯一匹配的新增技能。模型可调用与用户可调用标志均需开启。内容不完整、描述变化、远程来源、超过 6,000 个字符或读取失败时保留常规技能调用。技能正文会进入模型上下文，启用前应核实来源。
+- 标准和 PTC 模式均可识别“只凭聊天记录，邮件里提到的报名人数是多少？”等回顾问题。明确只需复述已给定信息时，不为这一步额外扩展工具。下一轮若要核实新信息，请直接说明要查的来源。
+- PTC 和启用稳定查询声明的标准模式在目标明确的单项读取或只需回复文件名的导出中，可经 DSH 当前可见的本地技能目录加载唯一匹配的新增技能。模型可调用与用户可调用标志均需开启。内容不完整、描述变化、远程来源、超过 6,000 个字符或读取失败时保留常规技能调用。技能正文会进入模型上下文，启用前应核实来源。
 - 面板的本轮输入为已有用量回执的各步之和。缓存命中率按读缓存量除以输入总量计算，未命中含缓存写入。缺少缓存明细时不推断命中率。
 
-Standard can reuse a stable declaration set for explicit history-only questions. A request to restate supplied details blocks unnecessary expansion for that turn. A fresh request is evaluated again. Some recall patterns currently cover Chinese phrasing only.
+Both modes recognize explicit history-only questions. A request to restate supplied details blocks unnecessary expansion for that turn. A fresh request is evaluated again. Some recall patterns currently cover Chinese phrasing only.
 
-In PTC, a clear single read or a filename-only export can load one newly matched local skill from the current DSH catalog. Both invocation flags must allow it. An incomplete catalog, a description mismatch, a remote source, content over 6,000 characters or a failed read leaves normal skill loading available. Only enable trusted skills. Their instructions can enter model context and session history.
+In PTC and in Standard with stable lookups, a clear single read or a filename-only export can load one newly matched local skill from the current DSH catalog. Both invocation flags must allow it. An incomplete catalog, a description mismatch, a remote source, content over 6,000 characters or a failed read leaves normal skill loading available. Only enable trusted skills. Their instructions can enter model context and session history.
 
 The panel totals completed steps with usage receipts. Cache hits are cache reads divided by total input. Misses include cache writes. Missing cache details are not inferred.
 

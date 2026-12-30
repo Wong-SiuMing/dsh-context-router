@@ -29,7 +29,7 @@ function estimateMeter(ctx) {
     return {
       skillMessage:skill=>host("dsh-llm").createUserMessage({
         source:{kind:"context-router-skill",name:skill.name},
-        content:[{type:"text",text:"<system-reminder>DSH loaded the following skill for this request. Read and follow it before acting. Do not load it a second time unless required.</system-reminder>\n"+
+        content:[{type:"text",text:"<system-reminder>DSH already loaded this skill. Read and follow it directly. Reload only if required or requested.</system-reminder>\n"+
           host("dsh-skill").renderSkillContent(skill)}]
       }),
       missingFile:()=>host("dsh-llm").createUserMessage({

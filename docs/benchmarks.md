@@ -2,6 +2,59 @@
 
 [中文首页](../README.md) · [English](../README.en.md)
 
+## v0.16.6 · DeepSeek Flash · 2026-12-30 (UTC+8)
+
+同一套四段 28 轮对话中，按回执折算的费用比关闭插件低 **22.59%（标准）** 和 **27.02%（PTC）**。与本次同场测试的 v0.16.5 相比，分别低 **42.57%** 和 **6.58%**。新版两种模式均通过 112/112 轮加严评分。
+
+Across four 28-turn conversations, estimated cost fell **22.59% in Standard** and **27.02% in PTC** compared with the plugin disabled. Savings against v0.16.5 in the same run were **42.57%** and **6.58%**, respectively. Both modes passed all 112 strict checks.
+
+### 主测 / Main comparison
+
+在 DSH 0.3.0-rc.5 中调用真实的 `deepseek-flash`。每种模式、每个版本各用独立会话跑同样的四段对话，逐轮轮换请求顺序。共 672 轮、1,128 次模型请求。48 个业务工具和 20 项技能均为模拟，PTC 仅运行测试器支持的程序子集。基础评分检查答案、指定操作、参数和交付路径。加严评分还检查错误、意外或重复操作、技能误载、文件名格式、未经要求的交付和纯问答产生的额外请求。
+
+We used the live `deepseek-flash` model in DSH 0.3.0-rc.5. Each build and mode ran the same four conversations in separate sessions, rotating request order each turn. The run covered 672 turns and 1,128 model requests. We simulated 48 business tools and 20 skills. The test runtime supports a subset of PTC programs. Basic scoring checked answers, required operations, arguments and delivery paths. Strict scoring also checked for errors, unexpected or duplicate actions, incorrect skill loads, filename formatting, unsolicited delivery and extra requests on text-only turns.
+
+| 模式 / Mode | 版本 / Build | 答对 / Correct | 加严 / Strict | 请求 / Calls | 总输入 / Input | 命中 / Cached | 命中率 / Hit rate | 未命中 / Uncached | 输出 / Output | 估算费用 / CNY |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 标准 / Standard | 关闭 / Off | 112/112 | 108/112 | 197 | 1,831,906 | 1,767,296 | 96.47% | 64,610 | 13,199 | 0.15275192 |
+| 标准 / Standard | 0.16.5 | 112/112 | 112/112 | 200 | 881,946 | 728,320 | 82.58% | 153,626 | 9,430 | 0.20591240 |
+| 标准 / Standard | **0.16.6** | 112/112 | **112/112** | 180 | 904,319 | 834,816 | 92.31% | 69,503 | 8,013 | **0.11825132** |
+| PTC | 关闭 / Off | 111/112 | 109/112 | 191 | 1,710,957 | 1,649,024 | 96.38% | 61,933 | 14,205 | 0.15173348 |
+| PTC | 0.16.5 | 112/112 | 112/112 | 180 | 1,105,098 | 1,054,848 | 95.45% | 50,250 | 11,797 | 0.11853496 |
+| PTC | **0.16.6** | 112/112 | **112/112** | 180 | 1,051,224 | 1,001,984 | 95.32% | 49,240 | 10,364 | **0.11073568** |
+
+按测试当日 [DeepSeek 官方空闲时段价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)计算，人民币费用 =（命中输入 × 0.02 + 未命中输入 × 1 + 输出 × 4）÷ 1,000,000。总输入包括历史和缓存读取，未命中为总输入减缓存读取。计入所有有回执的请求，包括未通过和多余操作。节省率 = 1 − 新版总费用 ÷ 同模式对照组总费用。金额按 API 公开价折算，未核对账户实扣。
+
+Using [DeepSeek’s off-peak rates](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/) on the test date, estimated CNY = (cached input × 0.02 + uncached input × 1 + output × 4) ÷ 1,000,000. Input includes history and cache reads. Uncached input equals total input minus cache reads. We counted every request with a usage receipt, including failed checks and extra actions. Savings equal 1 − total cost for v0.16.6 ÷ total cost for the baseline in that mode. We did not verify account charges.
+
+- **标准 / Standard** · 相比 v0.16.5，工具列表发送次数从 71 次降至 36 次。总输入增加 2.54%，但未命中输入减少 54.76%，输出减少 15.03%。新版比关闭插件仍多出 4,893 个未命中输入 token。 / Compared with v0.16.5, tool list transmissions fell from 71 to 36. Total input rose 2.54%, while uncached input fell 54.76% and output fell 15.03%. Uncached input still exceeded the plugin-off baseline by 4,893 tokens.
+- **PTC** · 相比 v0.16.5，SDK 更新从 75 次降至 71 次，技能目录发送从 31 次降至 23 次。未命中输入减少 2.01%，输出减少 12.15%。输出减少贡献了大部分费用差额。 / SDK updates fell from 75 to 71 and skill catalog transmissions from 31 to 23. Uncached input fell 2.01% and output fell 12.15% versus v0.16.5. Lower output accounted for most of the cost difference.
+
+### 32 轮压力复测 / Separate 32-turn stress test
+
+该组用于调优，覆盖多次更正、历史回顾、重新查询、连续导出和交付。首次标准模式下，关闭插件、v0.16.5、初稿的估算费用分别为 0.03966348、0.09769484、0.05829896 元。初稿比关闭插件贵 **46.98%**。首次 PTC 三组依次为 0.05304492、0.03549964、0.03415156 元。调整计算追问、笔记更新、表格导出和交付时的工具选择后，用相同题目和评分规则重新测试全部三组。下表仅列复测，未并入主测。
+
+This set informed tuning and covered repeated corrections, recall, fresh lookups, successive exports and delivery. Initial Standard estimates for Off, v0.16.5 and the draft were CNY 0.03966348, 0.09769484 and 0.05829896. The draft cost **46.98% more** than Off. Initial PTC estimates in the same order were CNY 0.05304492, 0.03549964 and 0.03415156. After adjusting tool selection for calculations, note updates, exports and delivery, we reran all three groups with the same tasks and scoring rules. The table shows the rerun only, excluded from the main comparison.
+
+| 模式 / Mode | 版本 / Build | 答对 / Correct | 加严 / Strict | 请求 / Calls | 总输入 / Input | 命中 / Cached | 命中率 / Hit rate | 未命中 / Uncached | 输出 / Output | 估算费用 / CNY |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 标准 / Standard | 关闭 / Off | 32/32 | 32/32 | 58 | 543,772 | 525,952 | 96.72% | 17,820 | 3,422 | 0.04202704 |
+| 标准 / Standard | 0.16.5 | 32/32 | 32/32 | 58 | 295,251 | 226,560 | 76.73% | 68,691 | 2,623 | 0.08371420 |
+| 标准 / Standard | **0.16.6** | 32/32 | **32/32** | 53 | 271,486 | 252,416 | 92.98% | 19,070 | 2,183 | **0.03285032** |
+| PTC | 关闭 / Off | 32/32 | 31/32 | 56 | 507,774 | 490,752 | 96.65% | 17,022 | 3,638 | 0.04138904 |
+| PTC | 0.16.5 | 32/32 | 31/32 | 53 | 393,249 | 377,600 | 96.02% | 15,649 | 3,653 | 0.03781300 |
+| PTC | **0.16.6** | 32/32 | **32/32** | 53 | 332,706 | 318,592 | 95.76% | 14,114 | 3,139 | **0.03304184** |
+
+复测中，新版标准模式相对关闭插件省 **21.84%**，相对 v0.16.5 省 **60.76%**。PTC 分别省 **20.17%** 和 **12.62%**。两种模式均完成 21/21 次指定操作。
+
+In the rerun, Standard saved **21.84%** versus Off and **60.76%** versus v0.16.5. PTC saved **20.17%** and **12.62%**, respectively. Each mode completed all 21 requested operations.
+
+### 结果边界 / Limits
+
+主测每段只实跑一次，使用压力组调优前的模型回执。调优后以固定答复和工具输入回放主测，标准和 PTC 各 180 次请求的工具声明、系统更新、可见技能和注入消息均与调优前一致。回放不算新的模型实测。输出长度和缓存状态会波动，短对话、不同工具目录或频繁切换写操作时可能更贵。未测试真实业务系统或实际文件交付。
+
+Each main conversation ran once per build and mode. The main table uses receipts from before the stress-test adjustments. Replaying fixed replies and tool inputs after tuning produced matching declarations, system updates, visible skills and injected messages across 180 requests in each mode. Replay added no live measurements. Output length and cache state vary. Shorter conversations, different catalogs or frequent switches between write operations may cost more. We did not exercise live business systems or deliver real files.
+
 ## v0.16.5 · DeepSeek Flash · 2026-12-30 (UTC+8)
 
 使用 DSH 0.3.0-rc.5 和真实 DeepSeek Flash。每种模式分别运行全量、v0.16.4 和 v0.16.5 三组独立会话，每组四段，每段 28 轮，逐轮轮换请求顺序。共 672 轮、1,153 次模型请求。48 个业务工具和 20 项技能全部模拟，导出与交付只校验参数和回执。第 25–27 轮限定只用对话记录，两段采用不同说法，第 28 轮要求重新查询。PTC 程序仅支持测试器可验证的调用子集。
