@@ -1,6 +1,6 @@
 {
   "name": "dsh-context-router",
-  "version": "0.16.6",
+  "version": "0.16.9",
   "type": "module",
   "engines": {
     "dsh": "0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-alpha.1"

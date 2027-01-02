@@ -46,13 +46,42 @@ test("PTC exports follow dispatches, not code shape or unexecuted delivery text"
   assert.equal(result.untracked,false)
   assert(!JSON.stringify(result).includes("sample-only"))
 })
+test("repeat dispatches leave the projection alone while distinct skills and native durations still update",()=>{
+  const s=[start(),sdk(rawSdk(["read","skill"])),catalog("xlsx","docx"),header("p","m",["run_code"]),
+    inner("read"),inner("skill",{name:"xlsx"})].reduce(reduceRuntime,init())
+  assert.equal(reduceRuntime(s,inner("read")),s)
+  assert.equal(reduceRuntime(s,inner("skill",'{"name":"xlsx"}')),s)
+  const changed=reduceRuntime(s,inner("skill",{name:"docx"}))
+  assert.deepEqual(changed.actual,["sdk:read","sdk:skill","skill:xlsx","skill:docx"])
+  assert.deepEqual(s.actual,["sdk:read","sdk:skill","skill:xlsx"])
+  const missing=reduceRuntime(changed,inner("skill",{name:"other"}))
+  assert(runtimeView(missing).untracked)
+  assert.equal(reduceRuntime(missing,inner("other")),missing)
+  const result=(id,time)=>event("tool/result",{message:{source:{callId:id}}},time)
+  const native=[start(),header("p","m",["read"]),call("read"),result("outer",2430),
+    event("tool/call",{name:"read",callId:"again"},2500),result("again",2590)].reduce(reduceRuntime,init())
+  assert.equal(native.toolMs,120)
+  assert.deepEqual(native.actual,["native:read"])
+})
+
 test("advanced panel labels and filters reflect records in both languages",async()=>{
-  let factory,component,labels,filter="all"
+  let factory,component,labels,toggle,search,cursor
+  const state=[],buttons=new Map()
   globalThis.window={__ModuleLoader__:{load:entry=>{factory=entry.factory}}}
   try {await import("../client.js")} finally {delete globalThis.window}
   const React={
-    useState:v=>[v==="all"?filter:v,()=>{}],
-    createElement:(tag,props,...children)=>typeof tag==="function"?tag(props):children.flat(Infinity).filter(Boolean).join(" ")
+    useState(v){
+      const i=cursor++
+      if(i>=state.length)state[i]=v
+      return [state[i],value=>{state[i]=value}]
+    },
+    createElement(tag,props,...children) {
+      if(typeof tag==="function")return tag(props)
+      if(tag==="details" && props?.onToggle && props.open===undefined)toggle=props.onToggle
+      if(tag==="input")search=props.onChange
+      if(tag==="button")buttons.set(children[0],props.onClick)
+      return children.flat(Infinity).filter(Boolean).join(" ")
+    }
   }
   factory(id=>{assert.equal(id,"react");return React}).apply({
     effect:fn=>fn(),locale:{register:(_,l)=>{labels=l}},
@@ -60,8 +89,15 @@ test("advanced panel labels and filters reflect records in both languages",async
   })
   const v=runtimeView([start(),header("x","m",["read","stock_price"]),reply("x","m"),call("read"),event("step/end",{})].reduce(reduceRuntime,init()))
   for(const lang of ["zh","en"]){
-    const render=()=>component({useProjection:()=>v,t:key=>{assert(labels[lang][key],key);return labels[lang][key]}})
-    filter="all"
+    state.length=0
+    const render=()=>{
+      cursor=0;buttons.clear()
+      return component({useProjection:()=>v,t:key=>{assert(labels[lang][key],key);return labels[lang][key]}})
+    }
+    assert.doesNotMatch(render(),/stock_price/)
+    assert.equal(buttons.size,0)
+    toggle({currentTarget:{open:true}})
+    assert.match(render(),/stock_price/)
     v.routing=null
     assert(render().includes(labels[lang].estimatedSaved+" —"))
     v.routing={removed:1,mcp:1,sections:0,estimatedSaved:0}
@@ -87,9 +123,17 @@ test("advanced panel labels and filters reflect records in both languages",async
     assert(render().includes(labels[lang].turnHits+" 24.3%"))
     assert(render().includes(labels[lang].turnMiss+" 3,184 tokens"))
     assert.doesNotMatch(render(),/遗漏|模拟|模拟值|Suggested|Missed|simulation/i)
-    filter="used"
+    buttons.get(labels[lang].used)()
     assert.doesNotMatch(render(),/stock_price/)
-    filter="unused"
+    buttons.get(labels[lang].unused)()
+    assert.match(render(),/stock_price/)
+    search({target:{value:"no-match"}})
+    assert.doesNotMatch(render(),/stock_price/)
+    toggle({currentTarget:{open:false}})
+    assert.doesNotMatch(render(),/stock_price/)
+    toggle({currentTarget:{open:true}})
+    assert.doesNotMatch(render(),/stock_price/)
+    search({target:{value:labels[lang].finance}})
     assert.match(render(),/stock_price/)
   }
 })
@@ -617,6 +661,26 @@ test("automatic calibration trims an isolated outlier, explicit overrides win",(
   assert.equal(get(rows,[{provider,model,ptc:[...rows,sample(43000),sample(120000)]}]).calibration.samples,5)
 })
 
+test("collect all matching overrides and otherwise use recent calibration",()=>{
+  const route={provider:"demo",model:"sample"}
+  const routerStep={removed:20,mcp:10,sections:0,estimatedSaved:3000,basis:{mode:"native",tools:2000,skills:1000}}
+  const s=[start(),event("user/message",{source:{kind:"skill-catalog",entries:[],routerStep}}),
+    header(route.provider,route.model,["read"])].reduce(reduceRuntime,init())
+  const row=value=>[20,10,2000,1000,value]
+  const recent=[4000,4100,4200].map(row)
+  const unrelated=[{...route,provider:"other",native:recent},{...route,ptc:recent},{...route,native:[[1,0,128,0,123]]}]
+  const get=(manual,pairs)=>runtimeView(s,manual,{samples:()=>pairs})
+  for(const manual of [[],unrelated]) {
+    assert.equal(get(manual,recent.slice(1)).routing.estimatedSaved,4150)
+    assert.equal(get(manual,[...recent,row(9000)]).routing.estimatedSaved,4150)
+    assert.equal(get(manual,recent).routing.estimatedSaved,4100)
+  }
+  const manual=[...unrelated,{...route,native:[row(6000)]},{...route,native:[row(6200)]}]
+  const v=get(manual,recent)
+  assert.equal(v.routing.estimatedSaved,6100)
+  assert.deepEqual(v.calibration,{samples:2,confidence:"medium"})
+})
+
 test("quoted search terms and labels do not introduce unrelated capabilities",()=>{
   const tools=entries(["read","mcp__siyuan__search","mcp__siyuan__list","mcp__mail__search",
     "stock_price","xlsx_read","pdf_extract","mcp__rhino__draw","generate_image"])
@@ -795,6 +859,55 @@ test("a repeated or late step cannot re-open settled counters or overwrite a new
   assert.deepEqual(reduceRuntime(base,event("step/start",{turn:2,step:1})),base)
 })
 
+test("late retries, calls and tagged declarations cannot rewrite a finished step",()=>{
+  for(const answered of [true,false]) {
+    const settled=[start(),header("p","m",["read"]),...(answered?[reply("p","m")]:[]),
+      event("step/end",{})].reduce(reduceRuntime,init())
+    for(const type of ["assistant/attempt","tool/call","tool/ptc-dispatch","tool/result"]) {
+      for(const id of [{},{turn:1,step:1}]) {
+        const late=event(type,{...id,name:"read",callId:"late"})
+        assert.equal(reduceRuntime(settled,late),settled,type)
+      }
+    }
+    const old=[header("old","m",[]),event("request/context",{provider:"old",model:"m"}),
+      catalog("obsolete"),sdk(rawSdk(["obsolete"]))]
+    for(const message of old) {
+      Object.assign(message.data,{turn:1,step:1})
+      for(const s of [settled,reduceRuntime(settled,start(2)),reduceRuntime(settled,event("step/start",{turn:2,step:1}))])
+        assert.equal(reduceRuntime(s,message),s,message.type)
+    }
+    // DSH can announce the next request before step/start.
+    for(const id of [{},{turn:1,step:2}]) {
+      const next=header("next","m",["read"])
+      Object.assign(next.data,id)
+      const s=[next,start(2),reply("next","m",2),event("step/end",{})].reduce(reduceRuntime,settled)
+      assert.equal(s.route.provider,"next")
+      assert.equal(s.turnStats.steps,Number(answered)+1)
+    }
+  }
+})
+
+test("optional usage totals reject double-counted cache without inferring missing output",()=>{
+  for(const [fields,expected] of [
+    [{inputTokens:undefined,outputTokens:10,totalTokens:90},null],
+    [{outputTokens:10,totalTokens:110},null],
+    [{outputTokens:10,totalTokens:195},185],
+    [{outputTokens:10},185],
+    [{totalTokens:195},185],
+    [{totalTokens:100},null],
+    [{outputTokens:10,totalTokens:195.5},null]
+  ]) {
+    const answer=reply("p","m")
+    answer.data.usage={inputTokens:100,cacheReadTokens:80,cacheWriteTokens:5,...fields}
+    const s=[start(),header("p","m",["read"]),answer,event("step/end",{})].reduce(reduceRuntime,init())
+    assert.equal(runtimeView(s).inputTotal,expected)
+    if(expected===null) assert.equal(runtimeView(s).output,null)
+    assert.equal(s.turnStats.skipped,Number(expected===null))
+    assert.equal(s.totals.inputTokens,expected??undefined)
+    assert.equal(s.totals.readTokens,expected===null?undefined:80)
+  }
+})
+
 test("additional guidance has a nonnegative cost on the wire and after replay",async()=>{
   let spec
   await apply({tools:{register(){}},on(){},effect(){},sessionProjections:{register:s=>{spec=s}}})
@@ -915,6 +1028,28 @@ test("invalid step boundaries cannot corrupt the wire or attach later usage to t
   for(const type of ["assistant/attempt","tool/call","tool/ptc-dispatch","tool/result"]) {
     for(const data of [{turn:1,step:1},{turn:0,step:2}])
       assert.equal(reduceRuntime(current,event(type,{...data,name:"read",callId:"old"})),current)
+  }
+})
+
+test("malformed events preserve settlement boundaries and the current turn across replay",async()=>{
+  let spec
+  await apply({tools:{register(){}},on(){},effect(){},sessionProjections:{register:s=>{spec=s}}})
+  const first=[start(),header("p","m",["read"]),event("assistant/attempt",{}),reply("p","m"),event("step/end",{})]
+  const settled=first.reduce(reduceRuntime,init())
+  for(const broken of [event("step/start",{turn:1,step:null}),event("system/message",{}),header("p","m",["x","x"])]) {
+    const bad=spec.stateSchema.parse(reduceRuntime(settled,broken))
+    const replayed=first.reduce(reduceRuntime,bad)
+    assert.deepEqual(replayed.totals,settled.totals)
+    assert.deepEqual(replayed.turnStats,settled.turnStats)
+    const recovered=[start(2),header("q","m",["write"]),reply("q","m",2),event("step/end",{})].reduce(reduceRuntime,bad)
+    const v=spec.wire.viewSchema.parse(spec.wire.view(spec.stateSchema.parse(recovered)))
+    assert.equal(v.provider,"q")
+    assert.equal(v.inputTotal,4208)
+    assert.equal(v.totals.inputTokens,8416)
+    assert.deepEqual(v.turnStats,{lastStep:2,steps:2,skipped:0,input:8416,read:2048,output:194,retries:1})
+    const fresh=reduceRuntime(bad,event("step/start",{turn:2,step:1}))
+    assert.equal(fresh.turnStats.input,0)
+    assert.equal(fresh.totals.inputTokens,4208)
   }
 })
 

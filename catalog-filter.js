@@ -154,10 +154,12 @@ function localAnswer(q) {
 // A closed table of supplied quotes is export input, not a market lookup.
 // Require an explicit source, a symbol per row and values for every named
 // price column. Any other instruction falls through to normal routing.
-function suppliedTable(q) {
+export const shortFilename=/(?:^|[，。；,;.!！]\s*)(?:(?:只|仅)给(?:我)?文件名|(?:回复|返回)文件名即可)[。！.!]?\s*$/u
+function suppliedTable(q,ptc) {
   const head=/^(?:请|帮我)?(?:把|将)(?:以下|下面|这些)?(?:[一二两三四五六七八九十\d]+[项条组行个])?(?:已确认|已知|给定|已提供|已核对)(?:的)?(?:数据|报价|行情|股价|股票数据|行情数据)(?:整理成|做成|制成|导出为|保存为|转成)\s*(?:excel|xlsx|csv|电子表格|工作簿|表格)/u.exec(q)
   if(!head) return
-  const tail=/(?:[。！,，]\s*(?:只|仅)(?:告诉我|回复|返回|输出)(?:生成的|导出的)?文件名)?[。！!]?$/u.exec(q)[0]
+  const tail=(ptc && shortFilename.exec(q)?.[0]) ||
+    /(?:[。！,，]\s*(?:只|仅)(?:告诉我|回复|返回|输出)(?:生成的|导出的)?文件名)?[。！!]?$/u.exec(q)[0]
   const body=q.slice(head[0].length,q.length-tail.length).trim()
   const list=/^(?:[，,]\s*(?:带上|包括|包含|列出|保留)([^。:：\n]{1,60}))?[。:：\n]\s*(.+)$/su.exec(body)
   if(!list) return
@@ -177,7 +179,7 @@ function suppliedTable(q) {
   return {q:head[0].slice(head[0].search(/整理成|做成|制成|导出为|保存为|转成/))+tail,domain:"spreadsheet",independent:true,supplied:true}
 }
 
-function routeText(messages) {
+function routeText(messages,ptc=false) {
   if (!Array.isArray(messages) || messages.length!==1) return null
   const [m]=messages
   if(m?.role!=="user" || m.source?.kind!=="user" || m.content?.length!==1 || m.content[0]?.type!=="text") return null
@@ -236,7 +238,7 @@ function routeText(messages) {
       q=tail.replace(/^[，,。！？;；.!?\s]+/u,"").replace(/^(?:然后|再|同时|顺便|另外|接着|并且|并|and\s+(?:then\s+)?|then\s+|also\s+)/iu,"")
     } else if(!externalSource.test(payload)) return {q,domain:"chat"}
   }
-  const table=suppliedTable(q)
+  const table=suppliedTable(q,ptc)
   if(table) return table
   if(localAnswer(q)) {
     const boundedRecap=q!==beforeExclusion && /(?:交接信息|交接摘要|交接说明|总结|小结|回顾)[，,](?:包含|包括|列出|写明|涵盖)/.test(q)
@@ -269,8 +271,8 @@ export function requestText(messages) {
 export function domainFor(messages) {
   return classify(messages,routeText(messages))
 }
-export function requestRoute(messages) {
-  const route=routeText(messages)
+export function requestRoute(messages,ptc=false) {
+  const route=routeText(messages,ptc)
   return {text:route?.q??"",domain:classify(messages,route),independent:route?.independent,contextual:route?.contextual,supplied:route?.supplied,boundedRecap:route?.boundedRecap}
 }
 function classify(messages,route) {

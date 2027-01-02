@@ -2,6 +2,43 @@
 
 [中文首页](../README.md) · [English](../README.en.md)
 
+<a id="upgrade"></a>
+## 升级与校验 · Verify and upgrade
+
+已有同名插件时，先退出要更新的 DSH 实例，保留原配置和校准文件。不要再次执行 `--dump-default-config`。在[正式版附件](https://github.com/Wong-SiuMing/dsh-context-router/releases/tag/v0.16.9)下载 `dsh-context-router-0.16.9.tgz` 和 `SHA256SUMS`，在下载目录核对同名行。固定文件名 `dsh-context-router.tgz` 与版本包的内容相同。
+
+Quit the target DSH instance. Keep its profile and calibration data. Skip `--dump-default-config` on existing profiles. Download `dsh-context-router-0.16.9.tgz` and `SHA256SUMS` from the [same release](https://github.com/Wong-SiuMing/dsh-context-router/releases/tag/v0.16.9). Compare the hash with the matching filename. The fixed and versioned filenames contain the same package.
+
+```powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath ./dsh-context-router-0.16.9.tgz
+Select-String -LiteralPath ./SHA256SUMS -SimpleMatch 'dsh-context-router-0.16.9.tgz'
+```
+
+```sh
+shasum -a 256 ./dsh-context-router-0.16.9.tgz
+grep 'dsh-context-router-0.16.9.tgz' SHA256SUMS
+```
+
+哈希一致后，把示例配置名替换成原配置名。若下载了固定文件名，命令中的文件名也需对应更改。重启同一配置，确认路由面板显示 `v0.16.9`。不要并行启用注册了相同补充工具的其他版本。
+
+If the hashes match, replace the example profile name with your existing one and use the archive name you downloaded. Restart that profile and check for `v0.16.9` in the router panel. Only enable one package that registers `context_router_expand`.
+
+```sh
+dsh plugin --profile router-demo-fresh add ./dsh-context-router-0.16.9.tgz
+```
+
+## 这次升级改了什么 · Changes since v0.16.6
+
+- **查询和制表**　在 PTC 中，连续查询可以复用当前分支仍可见、权限和说明未变的短技能目录。查到数据后要求“只回复文件名”，插件会按当前声明提示明确的必填文本字段。若用户已提供完整表格，可直接使用给定数据。声明含糊、用户禁止写入或前一步数据待核实时，不建议直接导出。
+- **结果核验**　插件检查当前分支里的调用、内层分派和模型可见的结果。只看到技能说明、沙箱提示或部分值时，不能确认整次操作。若单项读取程序在任何分派前就解析失败，插件至多在已有后续步骤提示一次，不会自行重试。明确指定某个 MCP 工具时，其他服务器的同名能力不会因此自动启用。
+- **用量与面板**　总用量与分项冲突的记录不参与自动校准。相同供应商、模型和模式下，可合并多条满足规模条件的手动样本。无匹配时使用近期自动样本，仍不匹配时显示粗估。折叠高级观测会暂停构建隐藏的明细行。
+
+PTC can reuse short skill lists after verified reads when the branch, permissions and descriptions still allow it. Spreadsheet exports can use supplied rows and hints for an unambiguous required text field. If the request forbids writing or the evidence is incomplete, the router avoids directing an export.
+
+The router checks visible results against the call and inner PTC dispatch. A skill load, sandbox notice or partial output cannot establish a complete receipt. A confirmed parse failure before dispatch can produce one hint on an already scheduled step. The router never retries the operation itself. Naming a specific MCP tool does not opt into similarly named tools on other servers.
+
+Inconsistent usage totals are excluded from calibration. All matching manual samples take precedence, followed by recent local observations and finally a rough estimate. Collapsed inspection panels skip building hidden rows.
+
 ## 看懂一次请求
 
 1. 先在当前 DSH 配置中启用所需的工具、MCP 服务或技能。插件读取 DSH 当前注册的可见能力，不会扫描磁盘或安装其他插件。
@@ -33,6 +70,10 @@ Starting with v0.16.6, Standard can keep a few short lookup declarations visible
 [费用对照](../README.md#缓存击穿) · [Cost comparison](../README.en.md#prompt-cache-misses) · [完整实测 / Detailed results](benchmarks.md)
 
 ## PTC 声明复用 · PTC declaration reuse
+
+v0.16.9 进一步缩短当前可用工具名列表，仍能读出旧会话中的声明。目录复用不会恢复旧权限或缓存业务结果。当前步骤的声明仍由 DSH 按实际工具注册表生成。
+
+v0.16.9 shortens the active binding list and still reads declarations from earlier sessions. Reusing a catalog neither restores old permissions nor caches business results. DSH builds each step from the current tool registry.
 
 v0.16.5 在能识别的 DSH 0.3 双表格式下，按内容合并相同的类型，固定说明和可选工具签名分别交给宿主管理。每一步都从当前注册表重新计算可用名称。上下文压缩后由宿主重建当前声明。权限变更和工具签名更新仍然生效。0.4.0-alpha.1 的逐项签名沿用原处理方式。切换版本后，旧校准样本仍可影响面板估算。实际输入与缓存量直接取自回执。
 

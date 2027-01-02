@@ -202,6 +202,15 @@ test("PTC base updates change only current names and never refill from a missing
   const first=update([[guide,base("skill")],["tools:sdk",text]])
   const names=(...events)=>replay(first,...events).sdk?.map(x=>x.name)
   assert.deepEqual(names(),["skill","mail-search"])
+  const current='type ToolName=keyof PtcBase|"sheet.export";'
+  assert.deepEqual(names(sdk(current)),["skill","sheet.export"])
+  assert.deepEqual(names(sdk(current),sdk(text)),["skill","mail-search"])
+  assert.deepEqual(names(sdk(current),update([[guide,base("read")]])),["read","sheet.export"])
+  assert.deepEqual(names(sdk(current+" // Optional output format: only listed values. Omit if unsure.")),["skill","sheet.export"])
+  assert.equal(names(sdk(current),update([[guide,null]])),undefined)
+  assert.equal(names(update([["tools:sdk",current]],true)),undefined)
+  for(const bad of [current.slice(0,-1),current.replace("sheet.export","skill"),current.replace("sheet.export",'x"|"x'),
+    current.replace("sheet.export","name with spaces"),current+"\n\x60\x60\x60",current+" // other"])assert.equal(names(sdk(bad)),undefined)
   assert.deepEqual(names(update([[guide,base("read")]])),["read","mail-search"])
   assert.deepEqual(names(sdk(text.replace('|"mail-search"',''))),["skill"])
   assert.equal(names(update([[guide,null]])),undefined)

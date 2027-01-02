@@ -1,6 +1,6 @@
 import {test} from "node:test"
 import assert from "node:assert/strict"
-import {requestedTool,installLiveGate,mountRouting} from "../live.js"
+import {requestedTool,installLiveGate,mountRouting,routePresentation} from "../live.js"
 
 const names = new Set(["read","write","web_fetch"])
 const msg = (text, extra={}) => ({role:"user",source:{kind:"user"},content:[{type:"text",text}],...extra})
@@ -118,6 +118,59 @@ test("PTC keeps the complete tool surface when scoped bindings are unavailable",
   assert.equal(restrictCalls, 0)
   assert.deepEqual(tools.getAll(agent).map(tool => tool.name), ["run_code"])
   stop()
+})
+
+test("capture reads each registry once before restriction and checks the live survivors",()=>{
+  const names=["read","stock_price","mcp__mail__search"]
+  for(const ptc of [false,true]) for(const mismatch of [false,true]) {
+    const {agent,tools,on,emit}=fakeContext(names.map(name=>({name,description:name})))
+    const list=tools.getAll, reads=[]
+    tools.getAll=()=>{reads.push("catalog");return list()}
+    if(mismatch) tools.get=()=>undefined
+    if(ptc) agent.ctx.tools={registrations:tools,restrict:tools.restrict,
+      getAll(){reads.push("root");return [{name:"run_code"}]}}
+    agent.model={current:()=>({provider:"p",model:"m"})}
+    let dispose
+    mountRouting({tools:{register(){}},on,effect:f=>{dispose=f()}})
+    emit("agent/inbox/claimed",{agent,turn:1,message:msg("查股票行情")})
+    assert.deepEqual(reads,ptc?["root","catalog","catalog"]:["catalog","catalog"])
+    assert.deepEqual(list().map(t=>t.name),mismatch?names:["read","stock_price"])
+    dispose()
+    assert.deepEqual(list().map(t=>t.name),names)
+  }
+})
+
+test("plugin guidance respects overlapping prefixes, exact MCP owners and current visibility",()=>{
+  const groups=["foo","foo-bar","dsh-foo-bar","orchid","violet","aster","daisy","marigold","host"]
+  const bundles=["foo","@example/dsh-foo-bar","orchid","violet","aster","daisy","marigold","@deepseek-ai/host"]
+  const deny=new Set(["foo_write","foo_bar_upload","orchid_write","mcp__violet__read",
+    "mcp__Aster__read","mcp__daisy_field__read","marigoldish_read","host_read"])
+  const r={domain:"spreadsheet",tools:["FOO_BAR_read","mcp__orchid__ping"],plan:{active:true,deny}}
+  const visible=()=>routePresentation({contexts:[],sections:groups.map(name=>({name:name+":help",text:name}))},r,bundles)
+    .sections.filter(s=>s.text).map(s=>s.text)
+  assert.deepEqual(visible(),groups.filter(name=>name!=="violet"))
+  groups.push("mcp--violet");bundles.push("mcp--violet")
+  r.tools.length=0
+  assert.deepEqual(visible(),["aster","daisy","marigold","host"])
+  deny.clear()
+  assert.deepEqual(visible(),groups)
+})
+
+test("context and section matching share one lazy traversal per assembly",()=>{
+  const groups=Array.from({length:32},(_,i)=>"orchid"+i)
+  let reads=0
+  const deny={*[Symbol.iterator]() {
+    for(const group of groups) {reads++;yield "mcp__"+group+"__ping"}
+  }}
+  const r={domain:"spreadsheet",tools:[],plan:{active:true,deny}}
+  const rows=groups.map(name=>({name:name+":help",text:"optional"}))
+  assert.deepEqual(routePresentation({contexts:rows.slice(0,1),sections:[]},r,groups).contexts,[])
+  assert.equal(reads,1)
+  const result=routePresentation({contexts:rows,sections:rows.slice().reverse()},r,groups)
+  assert.equal(reads,1+groups.length)
+  assert.deepEqual(result.contexts,[])
+  assert(result.sections.every(s=>s.text===""))
+  assert.equal(r.omittedSections,2*groups.length)
 })
 
 test("only the owning agent and turn may expand or release a scoped restriction",async()=>{

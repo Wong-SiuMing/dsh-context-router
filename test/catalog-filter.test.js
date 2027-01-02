@@ -24,6 +24,14 @@ test("confirmed quote rows are spreadsheet inputs only when all requested fields
   const table="将以下已确认的行情数据整理成 Excel，包含股票代码、现价和昨收。ABC 现价 42.15 USD，昨收 40.50 USD"
   const second="；600001.SH 现价 8.30 元，昨收 8.00 元"
   assert.equal(classify(table+second+"。只回复文件名。"),"spreadsheet")
+  for(const suffix of ["。只给文件名。","，回复文件名即可。","。仅给我文件名"]){
+    const route=q=>requestRoute([user(q+suffix)],true)
+    assert.equal(route(table+second).supplied,true)
+    assert.equal(route(table+second).domain,"spreadsheet")
+    assert(!requestRoute([user(table+second+suffix)]).supplied)
+    for(const mixed of [table+"；XYZ 现价 44",table+"。请先核实",table+"，不要执行",table+"。再查股价"])
+      assert(!route(mixed).supplied)
+  }
   assert.equal(classify("把已知股价导出为 CSV：HK 最高价 21.3，最低价 18.4。"),"spreadsheet")
   for(const text of [table+"，请核实",table+"，并发给同事",table+"。再查最新股价",
     table.replace("40.50 USD","待查询"),table.replace("已确认","需确认"),

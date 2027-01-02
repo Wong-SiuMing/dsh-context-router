@@ -1,7 +1,8 @@
 // Conservative native request gate. It never stores message text; text is
 // inspected synchronously and discarded after deciding whether to arm a mask.
 import {isDeepStrictEqual} from "node:util"
-import {sdkBase,sdkIndex} from "./router.js"
+import * as nodeModule from "node:module"
+import {activeSdk,sdkBase,sdkIndex} from "./router.js"
 import {selectToolEntries} from "./catalog-filter.js"
 const invocation = /^(?:使用|调用|请使用|use|call)\s+([A-Za-z0-9_.-]+)(?:\s+(?:工具|tool))?[。.!！]?\s*$/i
 
@@ -120,7 +121,7 @@ export function installLiveGate(ctx) {
 
 // Keep tested host transports, built-in tools and context management available.
 // All other names are candidates, including packages installed after startup.
-import {requestRoute,distinctGuides,skillsFor,filterCatalogDecision,hasCue,indexMatches,primaryDomain} from "./catalog-filter.js"
+import {requestRoute,shortFilename,distinctGuides,skillsFor,filterCatalogDecision,hasCue,indexMatches,primaryDomain} from "./catalog-filter.js"
 export const metricsByStep = new WeakMap()
 const fixed=new Set((
   "run_code context_router_expand skill ask_user_question apply_patch read read_image write edit glob grep bash pwsh terminal " +
@@ -133,7 +134,72 @@ const fixed=new Set((
 ).split(" "))
 const resources=new Set(["list_mcp_resources","list_mcp_resource_templates","read_mcp_resource"])
 const serverOf=name=>/^mcp__(.+?)__/.exec(name)?.[1]
-const singleBinding=/^(?:(?:请)?(?:用|调用|使用)\s*|(?:use|call)\s+)?(mcp__[\w.-]+?__[\w.-]+?)(?:\s*工具|\s+tool)?[。.!！]?\s*$/i
+const singleTool=/^(?:(?:请)?(?:用|调用|使用)\s*|(?:use|call)\s+|(?=mcp__[\w.-]+?__[\w.-]))([\w.-]+?)(?:\s*工具|\s+tool)?[。.!！]?\s*$/i
+// Only treat a whole instruction as names. A list must contain structured
+// identifiers throughout. Leave prose, file handling and mixed tasks alone.
+function commandNames(text) {
+  if(!text) return
+  const one=singleTool.exec(text)?.[1]
+  if(one) return [one]
+  const list=/^(?:(?:请)?(?:用|调用|使用)\s*|(?:use|call)\s+)(.+?)(?:\s*工具|\s+tools?)?[。.!！]?\s*$/i.exec(text)?.[1]
+  const names=list?.split(/\s*(?:和|与|、|，|,|\band\b)\s*/i)
+  if(names?.length>1 && names.every(n=>/^[\w.-]+_[\w.-]+$/.test(n) && !systemName.test(n)))
+    return [...new Set(names)]
+}
+// Restore case only after requestRoute has validated the normalized probe.
+function commandText(message,text) {
+  if(!commandNames(text)) return text
+  const raw=message.content[0].text.trim()
+  return raw.toLowerCase()===text ? raw : text
+}
+// Undefined means no match. Null means an ambiguous spelling: never turn
+// that into a fuzzy service search, or pick a twin by registration order.
+function namedEntry(rows,name) {
+  const key=name.toLowerCase()
+  let found
+  for(const row of rows) {
+    if(row.name===name) return row
+    if(row.name.toLowerCase()===key) found=found===undefined ? row : null
+  }
+  // A missing built-in must not be silently replaced by a custom case twin.
+  return (fixed.has(key) || resources.has(key)) && found?.name!==key ? null : found
+}
+// A server can expose several bindings. Resolve its spelling once, without
+// merging two independently installed services whose names differ in case.
+function namedService(rows,name) {
+  if(!/^[\w.-]+$/.test(name) || /^mcp__/i.test(name)) return
+  const key=name.toLowerCase()
+  const groups=new Map()
+  for(const t of rows) {
+    const {server,optional}=facts(t)
+    if(!optional || server?.toLowerCase()!==key) continue
+    if(!groups.has(server)) groups.set(server,[])
+    groups.get(server).push(t.name)
+  }
+  return groups.get(name) ?? (groups.size>1 ? null : groups.values().next().value)
+}
+// Exact spelling wins over a domain cue. A cold session has no evidence
+// that a differently cased installation was the original target.
+function namedSelection(rows,names,restored=false) {
+  if(!names) return
+  const selected=[]
+  for(const name of names) {
+    const exact=namedEntry(rows,name)
+    if(exact!==undefined) {
+      if(exact && (!restored || exact.name===name) && (facts(exact).optional || resources.has(exact.name)))
+        selected.push(exact.name)
+      continue
+    }
+    const service=namedService(rows,name)
+    if(service===undefined && !bindingId(name)) return
+    if(service && (!restored || serverOf(service[0])===name)) selected.push(...service)
+  }
+  return selected
+}
+// A missing ledger-query is not a request for ledger-delete.
+function bindingId(name) {
+  return /^mcp__[\w.-]+?__[\w.-]+$/i.test(name) || /^[\w.-]+[._-][\w.-]+$/.test(name) && !systemName.test(name)
+}
 const lifecycle=/(?:^|[-_.])(?:init|initialize|setup|start|stop|open|close|connect|disconnect|login|logout|session|teardown|shutdown|authenticate)(?:$|[-_.])/i
 // Only unambiguous connection/session operations follow a single
 // binding. Words like “open” and “close” also occur in business actions.
@@ -155,7 +221,7 @@ function facts(entry) {
   return fact
 }
 
-export function toolPlan(entries,domain,text="",prior=[],extraNames=new Set()) {
+export function toolPlan(entries,domain,text="",prior=[],extraNames=new Set(),previous) {
   const domains=new Set(domain?.split("+"))
   const extra=entries.filter(e=>facts(e).optional)
   if(domain==="chat" && !prior.length && !extraNames.size) {
@@ -163,33 +229,32 @@ export function toolPlan(entries,domain,text="",prior=[],extraNames=new Set()) {
     for(const t of entries) if(resources.has(t.name)) deny.add(t.name)
     return {active:true,deny,servers:new Set(),allowResources:false,selected:[]}
   }
-  const binding=!domain && singleBinding.exec(text)?.[1]?.toLowerCase()
-  const requested=binding || (!domain && invocation.exec(text)?.[1]?.toLowerCase())
-  const candidates=requested ? extra.filter(t=>t.name.toLowerCase()===requested) : []
-  const exact=candidates.length===1 && candidates[0]
-  const matched=exact ? new Set([exact.name]) : indexMatches(extra,domain,text).matched
+  const selection=namedSelection(entries,commandNames(text))
+  const targeted=selection!==undefined
+  const normalized=text.toLowerCase()
+  const matched=targeted ? new Set(selection) : indexMatches(extra,domain,normalized).matched
   const carried=new Set(prior)
-  if(carried.size) for(const t of extra) if(carried.has(t.name) && !facts(t).server) matched.add(t.name)
+  if(carried.size) for(const t of entries) if(carried.has(t.name) &&
+    (resources.has(t.name) || facts(t).optional && !facts(t).server)) matched.add(t.name)
   const explicitServers=new Set([...text.matchAll(/mcp__([\w.-]+?)__[\w.-]+/gi)].map(x=>x[1].toLowerCase()))
   const servers=new Set(), groups=new Set(), owners=new Map()
-  const normalized=text.toLowerCase()
   for(const t of extra) {
     const {server}=facts(t)
     if (!server) continue
     if (explicitServers.size && !explicitServers.has(server.toLowerCase()) && !carried.has(t.name)) {matched.delete(t.name);continue}
     if(!owners.has(server)) {
       const key=server.toLowerCase()
-      const named=!exact && domain!=="chat" && normalized.includes(key) && hasCue(text,key)
+      const named=!targeted && domain!=="chat" && normalized.includes(key) && hasCue(normalized,key)
       owners.set(server,{named})
     }
     const info=owners.get(server), named=info.named
-    if (!named && domain && matched.has(t.name) && !domains.has("dsh-plugin") && !carried.has(t.name)) {
+    if (!targeted && !named && domain && matched.has(t.name) && !domains.has("dsh-plugin") && !carried.has(t.name)) {
       if(!("owner" in info)) info.owner=primaryDomain(server)
       if(info.owner && !domains.has(info.owner)) matched.delete(t.name)
     }
     if (named || matched.has(t.name)) {
       servers.add(server)
-      if(!binding || !exact) groups.add(server)
+      if(!targeted) groups.add(server)
     }
     if(carried.has(t.name)) {matched.add(t.name);servers.add(server)}
   }
@@ -204,11 +269,17 @@ export function toolPlan(entries,domain,text="",prior=[],extraNames=new Set()) {
     const {server,helper}=facts(t)
     if(server && (groups.has(server) || (helper && servers.has(server)))) matched.add(t.name)
   }
-  const active=!!domain || matched.size>0
-  const allowResources=domain!=="chat" && (servers.size>0 || domains.has("dsh-plugin") || /mcp|资源服务器|resource server|read_mcp_resource/.test(text))
+  // Later steps have no query text. Remember the request's scope, never a
+  // permission: losing the only named binding must not admit its siblings.
+  const precise=!!(previous?.precise || targeted)
+  const resourceRequest=previous?.resourceRequest || !targeted && /mcp|资源服务器|resource server/.test(normalized)
+  const active=!!domain || matched.size>0 || precise
+  const allowResources=domain!=="chat" && (servers.size>0 || !targeted && domains.has("dsh-plugin") || resourceRequest)
   const deny=active ? new Set(extra.filter(x=>!matched.has(x.name)).map(x=>x.name)) : new Set()
-  if(active && !allowResources) for(const t of entries) if(resources.has(t.name)) deny.add(t.name)
-  return {active,deny,servers,allowResources,selected:[...matched]}
+  const recovered=entries.some(t=>resources.has(t.name) && (extraNames.has(t.name) || matched.has(t.name)))
+  if(active && !allowResources) for(const t of entries)
+    if(resources.has(t.name) && !extraNames.has(t.name) && !matched.has(t.name)) deny.add(t.name)
+  return {active,deny,servers,allowResources:allowResources || recovered,selected:[...matched],precise,resourceRequest}
 }
 
 function release(r) {
@@ -232,7 +303,7 @@ function costDelta(r,before,after) {
 }
 // Specialize only explicit, single-purpose reads. Keep selection open when
 // a compound request, a direct invocation or ambiguous bindings need it.
-function readIntent(domain,q) {
+function readIntent(domain,q,ptc,raw) {
   // A completed quote update between punctuation marks is a status report.
   // Preserve the update guard for commands and mixed tasks.
   if(domain==="finance") q=q?.replace(/(^|[，,。；;])\s*(?:行情|报价|价格)已(?:经)?更新\s*(?=[，,。；;！!]|$)/g,"$1")
@@ -245,6 +316,13 @@ function readIntent(domain,q) {
   // search subjects have already been removed by requestRoute.
   if(domain==="mail" && /起草|草拟|代拟|(?:写|拟|建|存|打开|代我).{0,6}(?:草稿|回信|回复)|(?:并|再|后)(?:查看|看|打开|浏览|列出)收件箱|\b(?:draft|compose|reply|forward|archive)\b/i.test(q)) return
   if(domain==="pdf" && /提取(?:文字|文本)|extract (?:the )?text/i.test(q)) return "extract"
+  // The router replaces a quoted search operand with one space. Accept
+  // only complete, single-purpose requests on the program-only surface.
+  if(ptc && (domain==="notes" || domain==="mail") && /(?:搜|找出)(?:关键词|(?:主题|标题)(?:为|是|叫))?[：:\s]*[“「"']\s*[^“”「」"'\s]/u.test(raw) &&
+     /^(?:请|帮我|请帮我)?在(?:我的)?(?:思源(?:笔记)?|笔记|知识库|邮箱|邮件|收件箱)(?:里|中|内)?(?:搜搜?|找出)(?:关键词|(?:主题|标题)(?:为|是|叫))?[：:]?\s+(?:[，,](?:告诉我|返回)(?:笔记)?(?:编号|确认码|人数|主讲人))?[。.!！]?$/u.test(q)) return "search"
+  if(ptc && domain==="weather" && /^(?:请|帮我|请帮我)?(?:查一下|查询?|获取)\s*[\p{Script=Han}]{2,6}(?:实时天气|目前气温|目前的天气|实时气温)[。.!！]?$/u.test(q) &&
+     !/未来|预报|预警|降水|雨量|历史|过去|周|星期|礼拜|月|年|昨|明天|明晚|天后|天前|前天|后天|日|趋势|比较|对比|并|和|与|及|还要|不|别/.test(q)) return "weather"
+  if(ptc && domain==="finance" && /^(?:请|帮我|请帮我)?(?:查询?|查一下|获取)\s*(?:股票\s*[a-z\d]{1,8}(?:\.[a-z]{1,3})?|[a-z\d]{1,8}(?:\.[a-z]{1,3})?\s*股票)\s*(?:的)?(?:最新价格?|实时报价)[。.!！]?$/i.test(q)) return "price"
   if(!/查|搜|检索|获取|\b(?:lookup|look up|search|fetch|find|check|get)\b/i.test(q)) return
   if((domain==="notes" || domain==="mail") && /搜索|搜一下|检索|查找|search|find/i.test(q)) return "search"
   if(domain==="weather" && /现在|当前|此刻|current|now/i.test(q) && !/预报|明天|未来|forecast/i.test(q)) return "weather"
@@ -259,8 +337,14 @@ const readOps={
   extract:/(?:^|[._-])extract(?:$|[._-])/i
 }
 const changesData=/(?:^|[._-])(?:send|draft|create|link|update|remove|delete|publish|edit|write|place|upload|append|submit|buy|sell|post|insert|order|cancel|set)(?:$|[._-])/i
-function focusRead(plan,r) {
+// These terms can also describe the object of a read (get_archive).
+// Keep the binding available, but don't infer a safe lookup from its name.
+const ambiguousWrite=/(?:^|[._-])(?:archive|move|mark|forward|reply|modify|purge|trash|replace|rename)(?:$|[._-])/i
+const operation=name=>name.replace(/^mcp__.+?__/,"")
+const writes=t=>t.annotations?.readOnlyHint===false || t.annotations?.destructiveHint===true
+function focusRead(plan,r,registry) {
   r.exportBinding=null
+  plan.unsafe=new Set(registry.filter(t=>writes(t) || ambiguousWrite.test(operation(t.name))).map(t=>t.name))
   const op=readOps[r.read]
   if(r.sheetExport) {
     const exports=plan.selected.filter(n=>/(?:^|[._-])export(?:$|[._-])/i.test(n) && (primaryDomain(n)==="spreadsheet" || /(?:^|[._-])sheet(?:$|[._-])/.test(n)))
@@ -275,9 +359,13 @@ function focusRead(plan,r) {
     })
   }
   if(!op) return
-  const key=n=>n.replace(/^mcp__.+?__/,"")
-  const targets=plan.selected.filter(n=>op.test(key(n)) && !changesData.test(key(n)))
+  const key=operation
+  const targets=plan.selected.filter(n=>op.test(key(n)) && !changesData.test(key(n)) && !plan.unsafe.has(n))
   if(targets.length!==1) return
+  // A verb within a compound name does not establish a read-only action.
+  // Keep ambiguous helpers visible, but never suggest invoking one.
+  const verb=key(targets[0])
+  if(r.estimateMode==="ptc" && !lookupName.test(verb) && !localLookup.test(verb))return
   plan.target=targets[0]
   const owner=serverOf(plan.target)
   const family=owner??plan.target.split(/[._-]/)[0]
@@ -291,15 +379,17 @@ function focusRead(plan,r) {
   })
 }
 
-// Resolve a data field only from this step's actual export declaration.
-// An identifier, path or template is not a table payload.
-function exportField(definition) {
+// Resolve a field only from this step's actual declaration. In particular,
+// an identifier, path or template is not a table payload.
+function textField(definition,ptc,lookup=false) {
   try {
     const schema=definition?.parameters
     if(schema?.type!=="object" || !Array.isArray(schema.required) || schema.required.length!==1 ||
       schema.oneOf || schema.anyOf || schema.allOf || schema.$ref || schema.if || schema.dependentRequired) return
+    if(ptc && Object.keys(schema).some(k=>!["type","properties","required","additionalProperties","title","description","$schema"].includes(k))) return
     const [key]=schema.required
-    if(typeof key!=="string" || !/^(input|content|data|rows|csv|text)$/i.test(key)) return
+    const allowed=lookup ? /^(input|query|text)$/i : /^(input|content|data|rows|csv|text)$/i
+    if(typeof key!=="string" || !allowed.test(key)) return
     const fields=schema.properties
     if(!fields || !Object.hasOwn(fields,key)) return
     const attr=fields[key]
@@ -308,6 +398,17 @@ function exportField(definition) {
     return key
   } catch { return }
 }
+
+// This is optional guidance, never authorization. Don't turn a format
+// preference, a quoted example or a request *not* to write into an action.
+const nonAction=/不必|不许|不允|不能|不要|不用|不再|不重|不实|不需|不查|不搜|不导|不生|不执行|勿|别|无需|禁止|假如|如果|若|假设|当我|等我|确认后|示例|例句|举(?:一个|个)?例|例子|例如|演示|模拟|解释|如何|怎么(?:查|搜|做|导出|生成)|能否|是否|\b(?:no|not|never|without|don['’]t|if|when|unless|suppose|example|explain|how|simulate|pretend)\b/i
+function ptcExport(r,text) {
+  if(!r.exporting || !text || r.existingFile) return
+  if(r.strictMenu || r.extra.size || r.passive || /不|怎么|[?？“”「」"]/.test(text)) r.filenameOnly=false
+  else if(r.sheetExport && !delivery.test(text) && shortFilename.test(text)) r.filenameOnly=true
+}
+const delivery=/交付|发送|发给|发我|传给|传我|上传|提供文件|附上|附带|附件|下载|链接|分享|展示|提交|呈现|交给|交还|\b(?:present|send|attach|share|deliver|download|link|upload)\b/i
+const sheetOperation=/^(?:export[._-](?:sheet|xlsx|spreadsheet)|(?:sheet|xlsx|spreadsheet)[._-]export)$/i
 
 // Keep a few short lookup declarations stable across topic changes.
 // This only relaxes our own filter. Rebuild from the *current* scoped
@@ -323,7 +424,7 @@ function stableLookups(plan,r,before) {
   const pool=[]
   for(const t of optional) {
     const {name,server}=facts(t)
-    if(t.annotations?.readOnlyHint===false || t.annotations?.destructiveHint===true) continue
+    if(writes(t)) continue
     if(server ? helpers.has(server) || !lookupName.test(name.slice(server.length+7)) : !localLookup.test(name)) continue
     let size
     try {
@@ -355,32 +456,74 @@ function historyRecall(message) {
   if(probe.domain==="chat" && probe.independent && probe.contextual) return probe
 }
 
-function capture(r,text="") {
+// A registry entry may be replaced or edited between the inbox claim and
+// SDK assembly. Do not suggest a call against a stale declaration.
+function checkGuidance(r) {
+  const {agent,plan}=r
+  if(r.estimateMode!=="ptc" || !plan)return
+  const sheet=!!(r.filenameOnly && plan.sheetTool)
+  const name=sheet ? plan.sheetTool : r.mayCheck && plan.target
+  if(!name)return
+  try {
+    const source=agent.ctx.tools.registrations
+    const def=source.get(name,agent), all=source.getAll(agent)
+    if(r.declared.has(def) && plan.visible.has(name) && def.name===name &&
+       (sheet ? def.annotations?.destructiveHint!==true : !writes(def)) &&
+       (r.gap || textField(def,true,!sheet)===(sheet?plan.exportField:plan.readField)) &&
+       all.length===plan.visible.size && all.every(t=>plan.visible.has(t.name) && r.declared.has(t)))return
+  } catch { /* leave the host's tool set alone */ }
+  if(sheet) {r.filenameOnly=false;r.sheet=null}
+  else {r.mayCheck=false;r.noRepair=true}
+}
+const programOnly=root=>root?.length===1 && root[0]?.name==="run_code"
+function capture(r,text="",restored,root) {
   release(r)
+  let previous=r.plan ?? (r.precise ? {precise:true} : null)
+  r.declared=null
+  r.skillGuide=false
   r.removed=0;r.mcp=0;r.omittedSections=0;r.plan=null;r.allTypes=false
   r.toolEstimate=0;r.sdkDelta=0;r.sectionEstimate=0;r.skillEstimate=0;r.estimateMode=null
-  if (!r.domain && !text && !r.tools.length && !r.extra.size) return
+  if(r.skip || r.expanded) return
   try {
     const {agent}=r, tools=agent.ctx.tools
-    const root=tools.getAll(agent)
-    const ptc=root.length===1 && root[0]?.name==="run_code"
+    root??=tools.getAll(agent)
+    const ptc=programOnly(root)
     if (!ptc && root.some(t=>t.name==="run_code")) return
     r.estimateMode=ptc?"ptc":"native"
+    if(ptc) ptcExport(r,text)
     const source=ptc ? tools.registrations : tools
-    const before=source.getAll(agent)
+    const before=ptc ? source.getAll(agent) : root
     if (before.some(x=>!x?.name || typeof x.description!=="string") || new Set(before.map(x=>x.name)).size!==before.length) return
+    if(restored) {
+      const current=namedSelection(before,restored.names,true)
+      if(!current && restored.domain) {
+        // A plain topic such as "use weather" may have no named service.
+        r.domain=[...new Set([r.domain,restored.domain].filter(Boolean).flatMap(d=>d.split("+")))].join("+")
+        r.precise=false
+        previous=null
+      }
+      for(const name of current??[]) {
+        r.tools.push(name)
+        r.linkedTools?.add(name)
+      }
+    }
     const handoff=r.handoff && !r.extra.size && before.some(t=>t.name==="present") &&
       priorExport(agent.session,r.handoff,r.handoff.tool,r.turn,ptc)
     // A verified present-only request no longer needs the data source's
     // entire domain. Keep any linked helpers for the check below.
     if(handoff) r.domain="spreadsheet"
-    const plan=toolPlan(before,r.domain,text,r.tools.filter(n=>!r.extra.has(n)),r.extra)
-    if (!plan.active) {
+    const plan=(r.domain || text || r.tools.length || r.extra.size || previous?.precise) &&
+      toolPlan(before,r.domain,text,r.tools.filter(n=>!r.extra.has(n)),r.extra,previous)
+    if (!plan?.active) {
+      // Even an unfiltered step pins exact definitions. A late installation
+      // or replacement is visible to the registry before it is callable.
+      r.declared=new WeakSet(before)
       // A valid plain-text request without a routing match can still share
       // declarations. Explicit full requests and unsafe inputs have no text.
-      r.allTypes=!!(ptc && text && !r.skip && !r.expanded)
+      r.allTypes=!!(ptc && r.plain)
       return
     }
+    if(plan.precise && r.domain && commandNames(text)) r.domain=null
     // A confirmed, explicitly requested present-only handoff can keep the
     // fixed tool set. Never hide an unknown helper or a requested expansion.
     if(handoff &&
@@ -392,23 +535,44 @@ function capture(r,text="") {
       // the matched tool for this request, including catalog selection.
       plan.presentOnly=true
     }
-    focusRead(plan,r)
-    if(r.exportBinding && r.filenameOnly && !r.supplied)
-      plan.exportField=exportField(before.find(t=>t.name===r.exportBinding))
+    focusRead(plan,r,before)
+    if(ptc && r.sheetExport && r.filenameOnly) {
+      const name=plan.sheetTool, def=before.find(t=>t.name===name)
+      // A write may legitimately have readOnlyHint=false. Never recommend
+      // compound or destructive operations, or guess at a payload field.
+      if(!def || def.annotations?.destructiveHint===true ||
+        !/^[a-zA-Z_][a-zA-Z0-9_.-]{0,95}$/.test(name) || !sheetOperation.test(operation(name))) {
+        r.filenameOnly=false
+      } else if(!r.gap) {
+        plan.exportField=textField(def,true)
+        if(plan.exportField) r.exportBinding=name
+      }
+    } else if(r.exportBinding && r.filenameOnly && !r.supplied)
+      plan.exportField=textField(before.find(t=>t.name===r.exportBinding),ptc)
+    if(ptc && plan.target && r.mayCheck && !r.gap && !r.strictMenu && !r.extra.size)
+      plan.readField=textField(before.find(t=>t.name===plan.target),true,true)
     if(!ptc) stableLookups(plan,r,before)
     r.pinnedSkill=(ptc || plan.stable) && before.some(t=>t.name==="skill")
     r.plan=plan;r.tools=plan.selected
     const deny=[...plan.deny]
-    if (!deny.length) return
+    if (!deny.length) {
+      r.declared=new WeakSet(before)
+      plan.visible=new Set(before.map(t=>t.name))
+      return
+    }
     if (deny.length===before.length) {r.plan=null;return}
     r.undo=tools.restrict({deny})
-    const after=source.getAll(agent), survivors=new Set(after), registered=new Set(before)
+    const after=source.getAll(agent), survivors=new WeakSet(after), registered=new Set(before)
     // Agent-owned registrations can be exempt. Verify actual survivors, not just intent.
     if (after.some(x=>source.get(x.name,agent)!==x) ||
         before.some(x=>!survivors.has(x) && !plan.deny.has(x.name)) ||
         after.some(x=>!registered.has(x)) || !after.length) {
       r.plan=null;return release(r)
     }
+    // Expansion runs after the host has pinned this step and released our
+    // mask. A new registration can be in the registry but absent on the wire.
+    r.declared=survivors
+    plan.visible=new Set(after.map(t=>t.name))
     const hidden=before.filter(x=>!survivors.has(x))
     r.removed=hidden.length
     r.mcp=hidden.filter(x=>serverOf(x.name) || resources.has(x.name)).length
@@ -446,16 +610,14 @@ function sdkRows(body) {
   return result
 }
 
-function fixedPrefix(body,allowed,order) {
-  if(!allowed.size) return body
-  const rows=sdkRows(body)
-  if(!rows) return body
+function orderedRows(rows,allowed,order) {
+  if(!rows || !allowed.size) return rows
   const common=[],optional=[]
   for(const row of rows) {
     if(allowed.has(row.name)) optional.push(row)
-    else common.push(row.line)
+    else common.push(row)
   }
-  if(optional.length!==allowed.size || new Set(optional.map(x=>x.name)).size!==allowed.size) return body
+  if(optional.length!==allowed.size || new Set(optional.map(x=>x.name)).size!==allowed.size) return rows
   // Keep linked bindings first. For independent requests preserve order only
   // for identical sets. Both maps always use the current DSH declarations.
   const prior=order.names??order.prior??(order.previous?.length===allowed.size ? order.previous : null)
@@ -464,7 +626,7 @@ function fixedPrefix(body,allowed,order) {
     optional.sort((a,b)=>(rank.get(a.name)??prior.length)-(rank.get(b.name)??prior.length))
   }
   order.names??=optional.map(x=>x.name)
-  return common.concat(optional.map(x=>x.line)).join("\n")
+  return common.concat(optional)
 }
 
 // Share only byte-identical rendered types, including field documentation.
@@ -473,7 +635,8 @@ function exportHint(line) {
   return line.replace(/^    (?:format|response_format|responseFormat)\?: "(?:json|text)"(?: \| "(?:json|text)")?;$/gm,
     "$& // Only listed values. Omit if unsure.")
 }
-function compactSdk(text, selected, exporting, order, pack) {
+const sdkFooter="\n\ntype ToolName = keyof ToolOutputMap\n\ndeclare class ToolCallError extends Error {\n  readonly name: \"ToolCallError\";\n  readonly toolName: ToolName;\n}\n\ndeclare const tools: {\n  [K in ToolName]: (args: ToolArgsMap[K]) => Promise<ToolOutputMap[K]>;\n}"
+function compactSdk(text, selected, exporting, order) {
   if(text.includes(opaqueSignature)) {
     if(!sdkIndex(text)?.some(t=>t.name==="context_router_expand")) return text
     return text.replace(opaqueSignature,signature(expandRules,expandType))
@@ -482,33 +645,21 @@ function compactSdk(text, selected, exporting, order, pack) {
       !text.includes("\ninterface ToolOutputMap {\n") || !text.endsWith("\n"+'```')) return text
   // rc.5: put the invariant TypeScript declarations before the varying
   // registry. Forward type references are legal. Leave unknown trailers alone.
-  const footer="\n\ntype ToolName = keyof ToolOutputMap\n\ndeclare class ToolCallError extends Error {\n  readonly name: \"ToolCallError\";\n  readonly toolName: ToolName;\n}\n\ndeclare const tools: {\n  [K in ToolName]: (args: ToolArgsMap[K]) => Promise<ToolOutputMap[K]>;\n}"
   const maps=text.indexOf("\n\ninterface ToolArgsMap {\n")
-  if(maps>0 && text.endsWith(footer+"\n"+'```') && text.indexOf(footer)===text.lastIndexOf(footer))
-    text=text.slice(0,maps)+footer+text.slice(maps,-footer.length-4)+text.slice(-4)
+  if(maps>0 && text.endsWith(sdkFooter+"\n"+'```') && text.indexOf(sdkFooter)===text.lastIndexOf(sdkFooter))
+    text=text.slice(0,maps)+sdkFooter+text.slice(maps,-sdkFooter.length-4)+text.slice(-4)
   const allowed=new Set(selected)
-  if(pack && maps>0) {
-    const start=text.indexOf(sdkOpening)
-    const header=text.slice(start+sdkOpening.length,text.indexOf("interface ToolArgsMap {\n"))
-    if(start>=0 && start===text.lastIndexOf(sdkOpening) && header===sdkPrelude+footer+"\n\n" &&
-       text.endsWith("\n}"+endFence) && !text.includes("interface ToolOutputMap {}")) {
-      pack.header=header
-      pack.selected=allowed
-      pack.exporting=exporting
-    }
-  }
   for(const type of ["ToolArgsMap","ToolOutputMap"]) {
-    if(!allowed.size && type==="ToolOutputMap" && !pack?.header) break
+    if(!allowed.size && type==="ToolOutputMap") break
     const marker="\ninterface "+type+" {\n"
     const start=text.indexOf(marker)
     if(start<0 || start!==text.lastIndexOf(marker)) continue
     const from=start+marker.length, end=text.indexOf("\n}",from)
     if(end<0) continue
     const body=text.slice(from,end)
-    const ordered=fixedPrefix(body,allowed,order)
+    const rows=allowed.size ? orderedRows(sdkRows(body),allowed,order) : null
+    const ordered=rows ? rows.map(x=>x.line).join("\n") : body
     const typed=type==="ToolArgsMap" ? ordered.replace(opaqueExpand,typedExpand) : ordered
-    if(pack?.header && text.startsWith(type==="ToolArgsMap"?"\n}\n\ninterface ToolOutputMap {\n":"\n}"+endFence,end))
-      pack[type]=sdkRows(typed)
     const member=/^  ("[\w$.-]+"|[A-Za-z_$][\w$]*): (\{\n(?:    [^\n]*\n)+  \}(?: & Record<string, JsonValue>)?);$/gm
     const counts=new Map(), seen=new Map(), aliases=[]
     if(allowed.size>=3) for(const [,key,schema] of typed.matchAll(member)) {
@@ -567,10 +718,9 @@ const sdkPrelude="type JsonValue = null | boolean | number | string | JsonValue[
 // type declarations separate from availability. Only the latest ToolName
 // union grants a name in the SDK, and ToolStep remains authoritative.
 const typePrefix="context-router:ptc-type:"
-const activeSdk=sdkOpening+"type ToolName=keyof PtcBase"
 const endFence="\n\x60\x60\x60"
 const typeLine="\n\ntype ToolName = keyof ToolOutputMap\n\n"
-const skillRule="Before acting on a required skill, inspect it in full. Do not batch a first skill load with the task. Reuse complete, current instructions unless a reload is required or requested. Keep code and descriptions brief. For one call prefer inspect(await tools.name(args))."
+const skillRule="Inspect required skills in full before acting. Do not batch a first skill load with the task. Reuse fully visible, unchanged skill instructions unless a fresh load is requested or required. Keep code and descriptions brief. Match declared keys and types. Prefer inspect(await tools.name(args))."
 
 // Fold only generated whitespace. Keep quoted strings, comments and line
 // comment terminators verbatim, including descriptions on nested fields.
@@ -587,14 +737,20 @@ const formatRule=" // Optional output format: only listed values. Omit if unsure
 // declarations. The full field docs are part of the key. Each assembly
 // rebuilds the table; DSH alone decides which sections need transmission.
 function typeTable(pairs,stem) {
-  const entries=new Map(), aliases=[]
+  // Many MCP bindings share one schema. Fold its whitespace once per table.
+  const entries=new Map(), rawTypes=new Map(), aliases=[]
   const members=pairs.map(pair=>pair.map(row=>{
     const start=row.line.lastIndexOf("\n  "+row.key+": ")+1
     const field=start+row.key.length+4
     const prefix=tightType(row.line.slice(0,field))
-    const value=tightType(row.line.slice(field,-1))
-    let entry=entries.get(value)
-    if(!entry) entries.set(value,entry={value,count:0})
+    const raw=row.line.slice(field,-1)
+    let entry=rawTypes.get(raw)
+    if(!entry) {
+      const value=tightType(raw)
+      entry=entries.get(value)
+      if(!entry) entries.set(value,entry={value,count:0})
+      rawTypes.set(raw,entry)
+    }
     entry.count++
     return {prefix,entry}
   }))
@@ -636,13 +792,25 @@ function splitTypes(guide,header,pairs,sections,hint) {
     text:"\x60\x60\x60ts\n"+extra.render([extra.members[i]])+endFence
   })
   const extraNames=more.map(([x])=>"|"+JSON.stringify(x.name)).join("")
-  const active=activeSdk+extraNames+";"+(hint?formatRule:"")+endFence
+  const active=activeSdk+extraNames+";"+(hint?formatRule:"")
   return {guide:shared,entries,active}
 }
 
-function packedSdk(guide,pack,sections) {
-  const {header,ToolArgsMap:args,ToolOutputMap:out,selected,exporting}=pack
-  if(!header || !args?.length || args.length!==out?.length || args.length>256)return
+// On the exact host layout, build the final sections straight from the two
+// maps. The flat fallback has different aliases and is never sent as well.
+function packedSdk(sdk,sections,r,order={},exporting=false) {
+  const text=sdk.text, split=text.indexOf("\n\n"+sdkOpening)
+  const prefix="\n\n"+sdkOpening+sdkPrelude+"\n\ninterface ToolArgsMap {\n"
+  const middle="\n}\n\ninterface ToolOutputMap {\n", end="\n}"+sdkFooter+endFence
+  if(split<=0 || !text.startsWith(prefix,split) || !text.endsWith(end) ||
+     text.indexOf(sdkOpening)!==text.lastIndexOf(sdkOpening)) return
+  const from=split+prefix.length, sep=text.indexOf(middle,from)
+  if(sep<0) return
+  const selected=new Set(r?.tools)
+  const args=orderedRows(sdkRows(text.slice(from,sep).replace(opaqueExpand,typedExpand)),selected,order)
+  if(!args?.length || args.length>256)return
+  const out=orderedRows(sdkRows(text.slice(sep+middle.length,-end.length)),selected,order)
+  if(args.length!==out?.length)return
   const names=new Set(args.map(x=>x.name))
   if(names.size!==args.length)return
   const pairs=[]
@@ -650,12 +818,13 @@ function packedSdk(guide,pack,sections) {
   for(let i=0;i<args.length;i++) {
     const a=args[i],b=out[i]
     if(a.key!==b.key || a.name.length>256 || a.name==="__proto__" ||
-       !pack.all && !fixed.has(a.name) && !selected.has(a.name) ||
+       r && !fixed.has(a.name) && !selected.has(a.name) &&
+         !(r.plan.visible?.has(a.name) && (resources.has(a.name) || systemName.test(a.name))) ||
        /[\x60]{3}|\r/.test(a.line+b.line))return
     if(exporting && selected.has(a.name) && exportHint(a.line)!==a.line)hint=true
     pairs.push([a,b])
   }
-  const result=splitTypes(guide,header,pairs,sections,hint)
+  const result=splitTypes(text.slice(0,split),sdkPrelude+sdkFooter+"\n\n",pairs,sections,hint)
   if(!result)return
   const current=sdkIndex(result.active,sdkBase(result.guide))
   if(current?.length===pairs.length && current.every(x=>names.has(x.name)))return result
@@ -698,6 +867,11 @@ function stableSdk(guide,text) {
   return [guide+"\n\nFixed types for the bindings listed in the current SDK. Each new pair of maps replaces the preceding pair. Use only current bindings:\n```ts\n"+header+definitions.join("\n\n")+"\n```",text]
 }
 
+function canSplit(sdk) {
+  return sdk?.order===5000 && sdk.interpolate===false && !sdk.required && !sdk.retire &&
+    !sdk.replacement && sdk.text?.startsWith("## Writing code for run_code\n") && sdk.text.endsWith(endFence)
+}
+
 // Each admission includes every currently active signature. On a normal
 // append DSH sends the changes. On a rebuild all current sections return.
 function incrementalPresentation(a,ptc,pack,r) {
@@ -706,19 +880,13 @@ function incrementalPresentation(a,ptc,pack,r) {
   if(!sections.some(s=>s.name===guideName)) {
     const i=sections.findIndex(s=>s.name==="tools:sdk")
     const sdk=sections[i]
-    const split=sdk?.text?.indexOf("\n\nProgram-only SDK bindings:\n\n```ts\n")??-1
+    const split=sdk?.text?.indexOf("\n\n"+sdkOpening)??-1
     const all=!!(r?.allTypes && !r.skip && !r.expanded && r.estimateMode==="ptc")
-    if((ptc || all) && split>0 && sdk.order===5000 && sdk.interpolate===false && !sdk.required && !sdk.retire &&
-      !sdk.replacement && sdk.text.startsWith("## Writing code for run_code\n") &&
-      sdk.text.endsWith("\n```") &&
+    if((ptc || all) && split>0 && canSplit(sdk) &&
       ((sdk.text.includes("\ninterface ToolArgsMap {\n") && sdk.text.includes("\ninterface ToolOutputMap {\n")) ||
        (sdk.text.includes(signatureHeading) && sdkIndex(sdk.text.slice(split+2))?.length))) {
       const before=sdk.text.slice(0,split)
-      if(all) {
-        compactSdk(sdk.text,[],false,{},pack)
-        pack.all=true
-      }
-      const packed=packedSdk(before,pack,sections)
+      const packed=all ? packedSdk(sdk,sections) : pack.result
       const [guide,text]=packed?[packed.guide,packed.active]:stableSdk(before,sdk.text.slice(split+2))
       const parts=[{name:guideName,order:4999,interpolate:false,text:guide},...(packed?.entries??[]),
         {...sdk,text,...(packed?{replacement:"Current:"}:{})}]
@@ -727,6 +895,7 @@ function incrementalPresentation(a,ptc,pack,r) {
       const delta=packed && r.sdkDelta!=null ? costDelta(r,m=>m.system(sdk.text),m=>m.system(joined)) : null
       if(!all || packed && joined.length<sdk.text.length && (delta==null || delta>0)) {
         sections.splice(i,1,...parts)
+        if(r && guide.includes(skillRule)) r.skillGuide=true
         if(packed)r.sdkDelta=delta==null || all ? delta : r.sdkDelta+delta
       }
     }
@@ -740,15 +909,37 @@ function incrementalPresentation(a,ptc,pack,r) {
   return {...a,sections}
 }
 
+// Scan each list at most once per assembly, stopping at the first match.
+// A local name like foo_bar_read belongs to both foo and foo_bar. MCP
+// server names are case-sensitive, unlike ordinary tool prefixes.
+function pluginMatcher(names,mcpPrefix) {
+  const seen=new Set(), rest=names[Symbol.iterator]()
+  return slug=>{
+    if(seen.has(slug)) return true
+    for(let item=rest.next();!item.done;item=rest.next()) {
+      const name=item.value, server=serverOf(name)
+      if(server) seen.add(server)
+      if(!server || mcpPrefix) {
+        const key=name.toLowerCase()
+        for(let i=key.indexOf("_");i>=0;i=key.indexOf("_",i+1)) seen.add(key.slice(0,i))
+      }
+      if(seen.has(slug)) return true
+    }
+    return false
+  }
+}
+
 // Only remove optional, attributable add-on guidance. Host policy and unknown
 // system sections stay intact. DSH re-introduces required runtime contexts.
 export function routePresentation(a,r,bundles=[],pack) {
   if (!r?.plan?.active || !Array.isArray(a?.contexts) || !Array.isArray(a?.sections)) return a
   const plugins=new Set(["dsh-image-gen","genui"])
   const domains=new Set(r.domain?.split("+"))
+  let visible,hidden,mcpPrefix=false
   for (const id of bundles) {
     if(typeof id!=="string" || id.startsWith("@deepseek-ai/")) continue
     const slug=id.split("/").pop().toLowerCase()
+    mcpPrefix ||= slug.includes("mcp")
     plugins.add(slug);plugins.add(slug.replace(/^dsh-/,""))
   }
   function optional(x) {
@@ -760,9 +951,10 @@ export function routePresentation(a,r,bundles=[],pack) {
     if (group==="genui") return !r.tools.some(n=>n==="render_ui" || n==="validate_dsh_ui") && !["design","code","dsh-plugin"].some(id=>domains.has(id))
     if (group==="dsh-image-gen") return !r.tools.some(n=>/image|video|canvas/.test(n)) && !["image","design","video","dsh-plugin"].some(id=>domains.has(id))
     const slug=group.replace(/^dsh-/,"").replace(/-/g,"_")
-    const belongs=name=>name.toLowerCase().startsWith(slug+"_") || serverOf(name)===slug
-    if (r.tools.some(belongs)) return false
-    if ([...r.plan.deny].some(belongs)) return true
+    visible??=pluginMatcher(r.tools,mcpPrefix)
+    if(visible(slug)) return false
+    hidden??=pluginMatcher(r.plan.deny,mcpPrefix)
+    if(hidden(slug)) return true
     const tag=primaryDomain(group)
     return !!tag && !!r.domain && !domains.has("dsh-plugin") && !domains.has(tag)
   }
@@ -772,7 +964,15 @@ export function routePresentation(a,r,bundles=[],pack) {
     if(x.name==="tools:sdk" && r.estimateMode==="ptc" && !x.required && !x.complete && !x.retire) {
       const exporting=r.exporting && ["spreadsheet","document","slides","pdf"].some(id=>domains.has(id))
       const order={prior:r.sdkOrder,previous:r.previousOrder}
-      const text=compactSdk(x.text,r.tools,exporting,order,pack)
+      if(pack && canSplit(x) && !a.sections.some(s=>s.complete || s.name===guideName)) {
+        const direct={...order}
+        pack.result=packedSdk(x,a.sections,r,direct,exporting)
+        if(pack.result) {
+          if(direct.names) r.sdkOrder=direct.names
+          return x
+        }
+      }
+      const text=compactSdk(x.text,r.tools,exporting,order)
       if(order.names) r.sdkOrder=order.names
       if(text===x.text) return x
       // An extra argument hint has a cost, even if nothing was deduplicated.
@@ -818,7 +1018,7 @@ function previousCatalog(session) {
   const visible=session.surface.nodes
   for (let i=visible.length-1;i>=0;i--) {
     const e=session.eventAt(visible[i])
-    if (e?.type==="user/message" && e.data.source?.kind==="skill-catalog") return e.data
+    if (e?.type==="user/message" && e.data.source?.kind==="skill-catalog") return intactMessage(session,e)?e.data:null
   }
 }
 // rc.5 switches between two stock wrappers even when the visible list
@@ -842,7 +1042,8 @@ function sameCatalogContent(before,after) {
 // A restored branch with new objects simply rebuilds its shortlist.
 const activeMenus=new WeakMap()
 const shortSummary=e=>!/[-_.]guide$/i.test(e.name) && e.description.length<=120
-export function routeCatalog(decision,r,messages) {
+export function routeCatalog(decision,r,messages,step) {
+  r.menuCommit=null
   r.skillEstimate=0
   if (decision?.kind!=="enter" || r.expanded) return decision
   const session=r.agent.session
@@ -904,8 +1105,18 @@ export function routeCatalog(decision,r,messages) {
   // A calculation or text interlude after a confirmed read can span topics.
   // Reuse only summaries actually admitted on this branch. The active list
   // is presentation-only. Keep r.skills and all tool permissions task-local.
-  const anchor=r.reuse ? r.menuReceipt : prior && activeMenus.get(prior.source)
-  const warm=prior && anchor!=null && session?.surface?.nodes?.includes(anchor)
+  let anchor=r.reuse ? r.menuReceipt : prior && activeMenus.get(prior.source)
+  // Consecutive PTC lookups can switch topics without an intervening chat
+  // turn. Seed the same shortlist only from a verified lookup and a single
+  // unchanged skill still in view. The merge below rechecks both catalogs.
+  if(anchor==null && step===1 && r.estimateMode==="ptc" && r.pinnedSkill && r.mayCheck &&
+     r.plan?.target && r.tools.length===1 && r.tools[0]===r.plan.target &&
+     !r.gap && !r.extra.size && !r.strictMenu && !r.exporting && r.menuReceipt!=null &&
+     r.skills.length===1 && primaryDomain(r.skills[0])===r.domain && r.menuSkill && r.menuSkill!==r.skills[0] &&
+     prior?.source?.entries?.length===1 && prior.source.entries[0].name===r.menuSkill &&
+     visibleLoad(session,r.menuSkill)) anchor=r.menuReceipt
+  const warm=prior && anchor!=null && session?.surface?.nodes?.includes(anchor) &&
+    intactMessage(session,session.eventAt(anchor))
   // Unchanged single-skill reads need no second parse of the full catalog.
   if(prior?.source?.routerTotal!=null && !prior.source.incomplete && prior.source.form===cat.source.form &&
      isDeepStrictEqual(prior.source.entries,cat.source.entries) && sameCatalogContent(prior.content,cat.content)) {
@@ -950,6 +1161,9 @@ export function routeCatalog(decision,r,messages) {
       if(view && view.source.entries.length===merged.size && view.source.entries.every(e=>merged.has(e.name)) &&
          view.content[0].text.length<=2*cat.content[0].text.length) {
         activeMenus.set(view.source,anchor)
+        // SessionStore clones a proposed message on commit. Transfer only
+        // this step's receipt marker, never a catalog or instruction body.
+        if(view.id && Number.isSafeInteger(step)) r.menuCommit={id:view.id,step,anchor}
         r.visibleSkills=merged
         next=combined
         cat=view
@@ -995,13 +1209,15 @@ function counts(r) {
 // DSH. Do not replay calls, inspect tool output or persist request arguments.
 function extend(r,query,kind="any",hit) {
   if(!r || r.skip || r.expanded || r.restate || typeof query!=="string") return null
-  const q=query.trim().toLowerCase()
+  const raw=query.trim(), q=raw.toLowerCase()
   if(!q || q.length>160 || /[\r\n]/.test(q)) return null
   const {agent}=r, tools=agent.ctx.tools, root=tools.getAll(agent)
   const rows=root.length===1 && root[0].name==="run_code" ? tools.registrations.getAll(agent) : root
   const pool=kind==="skill" ? [] : rows
   const skills=kind==="tool" ? [] : r.catalog??[]
-  let names=pool.filter(e=>e.name.toLowerCase()===q).map(e=>e.name)
+  const direct=kind==="skill" ? undefined : namedEntry(pool,raw)
+  if(direct===null || direct && direct.name!==raw && r.plan?.precise && !r.plan.visible.has(direct.name)) return null
+  let names=direct ? [direct.name] : []
   let ids=skills.filter(e=>e.name.toLowerCase()===q).map(e=>e.name)
   // The host does not resend an unchanged directory on every turn.
   // Consult only its last visible, complete catalog for an exact name.
@@ -1014,17 +1230,23 @@ function extend(r,query,kind="any",hit) {
   }
   let domain=null
   if (!names.length && !ids.length && kind==="any") {
-    if(/^mcp__[\w.-]+?__[\w.-]+$/.test(q)) return null
-    const msg=[{role:"user",source:{kind:"user"},content:[{type:"text",text:q}]}]
+    const msg=[{role:"user",source:{kind:"user"},content:[{type:"text",text:raw}]}]
     const {text,domain:requested}=requestRoute(msg)
     if(!text || requested==="chat") return null
-    domain=requested
-    const plan=toolPlan(pool,domain,text)
+    const service=text===q ? namedService(pool,raw) : undefined
+    if(service===null || !service && bindingId(raw) ||
+       service && r.plan?.precise && serverOf(service[0])!==raw) return null
+    domain=service ? null : requested
+    const probe=commandText(msg[0],text)
+    const commands=commandNames(probe)
+    if(r.plan?.precise && commands?.some(name=>!pool.some(t=>t.name===name || facts(t).server===name))) return null
+    const plan=service ? {selected:service} : toolPlan(pool,domain,probe)
+    if(plan.precise && !plan.selected.length) return null
     // Resolve a repeated, unambiguous read just as we did on admission.
     // Never widen a search into a send/write merely because it was requested twice.
-    if(hit && r.plan?.target && r.read && domain===r.domain && readIntent(domain,text)===r.read) {
+    if(hit && r.plan?.target && r.read && domain===r.domain && readIntent(domain,text,r.estimateMode==="ptc",raw)===r.read) {
       const focused={selected:plan.selected.slice(),deny:new Set()}
-      focusRead(focused,r)
+      focusRead(focused,r,pool)
       if(focused.target===r.plan.target) {
         plan.selected=focused.selected
         hit.tool=focused.target
@@ -1037,16 +1259,23 @@ function extend(r,query,kind="any",hit) {
     ids=selected ? selected.map(e=>e.name) : [...indexMatches(skills,domain,text).matched]
   }
   if(!ids.length && !names.length) return null
+  if(hit && r.declared && names.length) {
+    const wanted=new Set(names)
+    if(pool.some(t=>wanted.has(t.name) && (!r.plan || r.plan.visible.has(t.name)) && !r.declared.has(t)))
+      hit.later=true
+  }
   if(hit && !domain) {
-    if(names.length===1 && !r.plan?.deny.has(names[0])) hit.tool=names[0]
+    if(names.length===1 && (!r.plan || r.plan.visible.has(names[0]))) hit.tool=names[0]
     else if(!names.length && ids.length===1 && r.visibleSkills?.has(ids[0])) hit.skill=ids[0]
   }
   let count=0
-  for(const name of names) if(r.plan?.deny.has(name) && !r.extra.has(name)) {
-    r.extra.add(name);count++
+  for(const name of names) if(r.plan && !r.plan.visible.has(name)) {
+    if(!r.extra.has(name)) {r.extra.add(name);count++}
+    else if(hit) hit.pending=true
   }
-  for(const name of ids) if(!r.skills.includes(name) && !r.visibleSkills?.has(name)) {
-    r.skills.push(name);count++
+  for(const name of ids) if(!r.visibleSkills?.has(name)) {
+    if(!r.skills.includes(name)) {r.skills.push(name);count++}
+    else if(hit) hit.pending=true
   }
   if(count && r.domain==="chat") r.domain="targeted"
   if(count && !r.domain && r.plan) r.domain="targeted"
@@ -1074,7 +1303,7 @@ function notice(r,event) {
   }
   if(event.type!=="tool/call" && event.type!=="tool/ptc-dispatch") return
   if(d.name!=="run_code" && d.name!=="skill") {
-    if(r.plan?.deny.has(d.name)) extend(r,d.name,"tool")
+    if(r.plan && !r.plan.visible.has(d.name)) extend(r,d.name,"tool")
     return
   }
   const args=typeof d.arguments==="string" ? JSON.parse(d.arguments) : d.arguments
@@ -1083,70 +1312,192 @@ function notice(r,event) {
   // Only directly invoked bindings. The program is never evaluated here.
   for(const m of args.code.slice(0,32000).matchAll(/(?:^|[;\n])\s*(?:(?:(?:let|const|var)\s+)?[\w$]+\s*=\s*|inspect\(\s*|return\s+)?await\s+tools(?:\.([\w$]+)|\[['"]([\w.-]+)['"]\])\s*\(/g)) {
     const name=m[1]??m[2]
-    if(r.plan?.deny.has(name)) extend(r,name,"tool")
+    if(r.plan && !r.plan.visible.has(name)) extend(r,name,"tool")
   }
 }
 
 // A PTC program can inspect skill.content instead of the rendered object.
 // Require the complete instruction block in model-visible output in that case.
 // Inspect only matching tool events, never retain instructions between calls.
-function shownSkill(name,result,dispatch) {
-  const start='<skill_content name="'+name+'">'
+function skillBody(text,name) {
   const open="<skill_instructions>\n", close="\n</skill_instructions>\n</skill_content>"
-  const rendered=text=>typeof text==="string" && text.startsWith(start) &&
-    text.includes(open) && text.trimEnd().endsWith(close)
+  if(typeof text!=="string" || !text.startsWith('<skill_content name="'+name+'">') ||
+     !text.includes(open) || !text.trimEnd().endsWith(close)) return
+  return text.slice(text.indexOf(open)+open.length,text.lastIndexOf(close)).trim()
+}
+function shownSkill(name,result,dispatch) {
   const blocks=result?.message?.content
   if(!Array.isArray(blocks)) return false
-  if(blocks.some(b=>b.type==="text" && rendered(b.text))) return true
-  const logged=dispatch?.content?.find(b=>b.type==="text" && rendered(b.text))?.text
+  if(!dispatch) return blocks.some(b=>b.type==="text" && skillBody(b.text,name))
+  const logged=dispatch?.content?.find(b=>b.type==="text" && skillBody(b.text,name))?.text
   if(!logged) return false
-  const body=logged.slice(logged.indexOf(open)+open.length,logged.lastIndexOf(close))
+  const body=skillBody(logged,name)
   // Several inspect() calls can share a single result. Require a whole,
   // exact rendered block, not a substring of the skill body.
-  return !!body.trim() && blocks.some(b=>b.type==="text" && typeof b.text==="string" &&
-    (b.text.trim()===body.trim() || ("\n"+b.text+"\n").includes("\n"+logged.trimEnd()+"\n")))
+  return blocks.some(b=>b.type==="text" && typeof b.text==="string" &&
+    (b.text.trim()===body || ("\n"+b.text+"\n").includes("\n"+logged.trimEnd()+"\n")))
 }
+// A DSH surface contains messages, not the tool/call or ptc-dispatch log.
+// A projected or replaced receipt cannot certify the original operation.
+function intactMessage(session,event) {
+  if(!event) return false
+  if(!session.deriveEventMessage) return true
+  try {
+    const message=event.type==="user/message" ? event.data : event.data.message
+    const visible=session.deriveEventMessage(event)
+    return !!visible && (visible===message || isDeepStrictEqual(visible,message))
+  } catch {return false}
+}
+
+function hasOutput(blocks,ptc,ignore,receipt) {
+  if(!Array.isArray(blocks)) return false
+  let shown=false
+  for(const b of blocks) {
+    if(b?.type==="image") {if(!receipt) shown=true;continue}
+    if(b?.type!=="text" || typeof b.text!=="string") return false
+    let text=b.text.trim()
+    if(text.includes("[... tool result middle pruned ...]")) return false
+    if(ptc) {
+      // rc.5 may emit sandbox status *instead* of its no-output placeholder.
+      if(text==="(run_code completed with no output)" || text.startsWith("Program completed. Output was truncated;") ||
+         /(?:^|\n)The \S+ file sandbox denied an operation\./.test(text)) return false
+      if(text==="File sandbox enforcement is partial on this host.") continue
+      if(ignore) for(const skill of ignore) text=text.replaceAll(skill,"").trim()
+    }
+    if(text && (!receipt || ("\n"+text+"\n").includes("\n"+receipt+"\n"))) shown=true
+  }
+  return shown
+}
+
+function receiptCall(session,nodes,index) {
+  const result=session.eventAt(nodes[index]), d=result?.data, ref=result?.sourceEventSeqs
+  if(result?.type!=="tool/result" || result.surfaceOp!=="append" || !Array.isArray(ref) || ref.length!==1 ||
+     !Number.isSafeInteger(ref[0]) || ref[0]<0 || ref[0]>=result.seq ||
+     !Number.isSafeInteger(d?.turn) || !Number.isSafeInteger(d.step) || d.error || d.isError ||
+     d.message?.isError || d.message?.source?.kind!=="tool" || !intactMessage(session,result)) return
+  const call=session.eventAt(ref[0]), c=call?.data, id=d.message.toolCallId
+  if(call?.type!=="tool/call" || !id || d.message.source.callId!==id || c?.callId!==id ||
+     c.turn!==d.turn || c.step!==d.step || c.error || c.isError ||
+     !hasOutput(d.message.content,c.name==="run_code")) return
+  // Parallel calls share one assistant message. Only their result messages
+  // may intervene. Never search another step for the same short call ID.
+  for(let j=index-1;j>=0 && j>=index-480;j--) {
+    const e=session.eventAt(nodes[j]), a=e?.data
+    if(a?.turn!==d.turn || a.step!==d.step || e.surfaceOp!=="append") return
+    if(e.type==="tool/result") continue
+    if(e.type!=="assistant/message" || e.seq>=call.seq || a.interrupted ||
+       a.message?.source?.kind!=="model" || !intactMessage(session,e)) return
+    const blocks=a.message.content?.filter(b=>b.type==="tool-call" && b.id===id)
+    if(blocks?.length===1 && blocks[0].name===c.name && blocks[0].arguments===c.arguments)
+      return {call,result,assistant:j}
+    return
+  }
+}
+
+// Dispatches can settle out of order. Restrict the scan to this result's
+// cited program, and reject an unfinished subcall or a crossed step boundary.
+function programCalls(session,{call,result}) {
+  if(call.data.name!=="run_code" || result.seq-call.seq>480) return
+  const pending=new Map(), done=[]
+  for(let seq=call.seq+1;seq<result.seq;seq++) {
+    const e=session.eventAt(seq), d=e?.data
+    if(!e || e.type==="step/start" || e.type==="turn/start" || e.type==="session/end-seed") return
+    if((e.type!=="tool/ptc-dispatch" && e.type!=="tool/ptc-dispatch-start") || d?.rootCallId!==call.data.callId) continue
+    if(d.parentCallId!=null && d.parentCallId!==d.rootCallId) continue
+    if(e.type==="tool/ptc-dispatch-start") {
+      if(!d.subCallId || pending.has(d.subCallId)) return
+      pending.set(d.subCallId,d)
+    } else {
+      const start=pending.get(d.subCallId)
+      if(start && (start.name!==d.name || !isDeepStrictEqual(start.arguments,d.arguments))) return
+      pending.delete(d.subCallId)
+      done.push(e)
+    }
+  }
+  if(!pending.size)return done
+}
+
+function visibleProof(session,nodes,index,anchor,proof,exportName) {
+  const binding=exportName??proof.binding
+  if(index<=anchor || anchor<0 || !intactMessage(session,session.eventAt(nodes[anchor]))) return false
+  const trace=receiptCall(session,nodes,index)
+  if(!trace || trace.assistant<=anchor || trace.call.seq!==proof.call) return false
+  if(proof.dispatch==null) return !binding || trace.call.data.name===binding
+  const calls=programCalls(session,trace)
+  const hit=calls?.find(e=>e.seq===proof.dispatch)?.data
+  if(!hit || hit.isError || hit.error || binding && hit.name!==binding ||
+     calls.some(e=>e.seq!==proof.dispatch && e.data.name===hit.name)) return false
+  // A program can load a skill and run a lookup but inspect only the skill.
+  // Its instructions alone cannot stand in for the missing business result.
+  let instructions
+  for(const {data:d} of calls) if(d.name==="skill" && Array.isArray(d.content)) {
+    for(const b of d.content) {
+      const body=b.type==="text" && skillBody(b.text,d.arguments?.name)
+      if(body) (instructions??=new Set()).add(b.text.trim()).add(body)
+    }
+  }
+  // A dispatch may succeed without exposing its receipt. Other inspect() calls
+  // in the same program cannot stand in for it. A transformed or abbreviated
+  // result leaves the original tools available for independent verification.
+  if(!hasOutput(hit.content,true) || hit.content.some(b=>b.type!=="text")) return false
+  const receipt=hit.content.map(b=>b.text).join("\n").trim()
+  if(!receipt || calls.some(e=>e.seq!==proof.dispatch && hit.subCallId!=null && e.data.subCallId===hit.subCallId)) return false
+  const shown=trace.result.data.message.content
+  if(hasOutput(shown,true,instructions,receipt))return true
+  // A single extracted value can be useful without confirming the whole
+  // lookup. Neither prompt for a repeat nor promote it to a reusable receipt.
+  if(!exportName && calls.length===1 && shown.length===1 && shown[0].type==="text") {
+    const value=shown[0].text.trim()
+    if(value && receipt.split(/[\s，,。；;：:=]+/u).includes(value))return null
+  }
+  return false
+}
+
+// true = complete matching load, false = insufficient evidence, undefined = unrelated.
+function skillReceipt(session,nodes,index,name) {
+  const trace=receiptCall(session,nodes,index)
+  if(!trace) return false
+  const ptc=trace.call.data.name==="run_code"
+  const calls=ptc?programCalls(session,trace):[trace.call]
+  if(!calls) return false
+  let loaded
+  for(const {data:d} of calls) {
+    if(d.name!=="skill") continue
+    let args
+    try {args=typeof d.arguments==="string"?JSON.parse(d.arguments):d.arguments} catch {return false}
+    if(args?.name!==name) continue
+    if(loaded || d.isError || d.error || !shownSkill(name,trace.result.data,ptc?d:null)) return false
+    loaded=true
+  }
+  return loaded
+}
+
 function visibleLoad(session,name) {
   const nodes=session.surface?.nodes
   if(!nodes || !/^[a-zA-Z0-9_.-]{1,96}$/.test(name)) return false
-  const results=new Map()
-  let dispatched, loaded, entry
+  let loaded,entry
   for(let i=nodes.length-1;i>=0 && i>=nodes.length-480;i--) {
     const e=session.eventAt(nodes[i]), d=e?.data
     if(!d) continue
     if(e.type==="user/message" && d.source?.kind==="skill-catalog") {
       const row=d.source.entries?.find(x=>x.name===name)
-      if(!row || d.source.incomplete || row.invocation?.modelInvocable===false ||
+      if(!intactMessage(session,e) || !row || d.source.incomplete || row.invocation?.modelInvocable===false ||
         (entry && !isDeepStrictEqual(row,entry))) return false
       if(loaded) return true
       entry=row
     }
     if(loaded) continue
-    if(e.type==="user/message" && d.source?.kind==="context-router-skill" && d.source.name===name &&
-       d.content?.length===1 && d.content[0].type==="text" &&
-       d.content[0].text.includes('<skill_content name="'+name+'">') &&
-       d.content[0].text.trimEnd().endsWith("</skill_content>")) {
+    if(e.type==="user/message" && d.source?.kind==="context-router-skill" && d.source.name===name) {
+      if(!intactMessage(session,e) || d.content?.length!==1 || !hasOutput(d.content,false)) return false
+      const text=d.content[0].text, start=text?.indexOf('<skill_content name="'+name+'">')
+      if(!(start>=0) || !skillBody(text.slice(start),name)) return false
       loaded=true
       continue
     }
-    if(e.type==="tool/result" && !d.isError && !d.error && !d.message?.isError) {
-      const id=d.message?.source?.callId??d.message?.toolCallId
-      if(id) results.set(id,nodes[i])
+    if(e.type==="tool/result") {
+      loaded=skillReceipt(session,nodes,i,name)
+      if(loaded===false) return false
     }
-    if(e.type==="tool/call" && dispatched && d.callId===dispatched) {
-      if(d.name!=="run_code") return false
-      loaded=true
-    }
-    if(d.name!=="skill" || (e.type!=="tool/call" && e.type!=="tool/ptc-dispatch")) continue
-    let args
-    try {args=typeof d.arguments==="string" ? JSON.parse(d.arguments) : d.arguments} catch {return false}
-    if(args?.name!==name) continue
-    if(d.isError || d.error || dispatched) return false
-    const ptc=e.type==="tool/ptc-dispatch"
-    const id=ptc?d.rootCallId:d.callId
-    if(!results.has(id) || !shownSkill(name,session.eventAt(results.get(id))?.data,ptc?d:null)) return false
-    if(ptc) dispatched=id
-    else loaded=true
   }
   return false
 }
@@ -1172,11 +1523,7 @@ function priorExport(session,last,binding,turn,ptc) {
   if(!nodes) return false
   const result=nodes.lastIndexOf(last.receipt)
   if(result<0 || result<nodes.length-240) return false
-  const action=ptc ? last.dispatch : last.call
-  const pos=nodes.lastIndexOf(action,result)
-  const call=ptc ? nodes.lastIndexOf(last.call,pos) : pos
-  return call>=0 && pos>=0 && nodes.lastIndexOf(last.anchor,call)>=0 &&
-    session.eventAt(action)?.data?.name===binding
+  return visibleProof(session,nodes,result,nodes.lastIndexOf(last.anchor,result),last,binding)
 }
 
 // Keep only the positions of the current export attempt after the turn.
@@ -1186,6 +1533,9 @@ function observeSheet(r,{type,data:d,seq}) {
   if(!sheet || !d || (d.turn!=null && d.turn!==r.turn)) return
   if(type==="tool/call" && d.name==="run_code" && d.callId && !d.error && !d.isError)
     sheet.programs.set(d.callId,seq)
+  if(type==="tool/ptc-dispatch-start" && d.name===sheet.name) {
+    sheet.pending=sheet.receipt=undefined
+  }
   if((type==="tool/call" || type==="tool/ptc-dispatch") && d.name===sheet.name) {
     const ptc=type==="tool/ptc-dispatch"
     const id=ptc ? d.rootCallId : d.callId
@@ -1226,25 +1576,64 @@ function resume(session,skip=0) {
   const nodes=session?.surface?.nodes
   if(!nodes?.length || typeof session.eventAt!=="function") return null
   const domains=new Set()
-  const tools=[]
+  let restored
   let links=0
   for(let i=nodes.length-1;i>=0 && links<16;i--) {
     const e=session.eventAt(nodes[i])
     if(e?.type!=="user/message") continue
     const msg=e.data
     if(msg?.source?.kind!=="user") continue
+    if(!intactMessage(session,e)) return null
     if(skip) {skip--;continue}
     if(followUp(msg)) continue
     const {domain,text,independent}=requestRoute([msg])
-    const named=!domain && singleBinding.exec(text)?.[1]
-    if(named) {tools.push(named);break}
+    const names=commandNames(commandText(msg,text))
+    if(names && domain!=="chat") {
+      if(names.some(n=>systemName.test(n))) return null
+      restored={names,domain}
+      break
+    }
     if(!domain || domain==="chat") return null
     for(const id of domain.split("+")) domains.add(id)
     if(independent || !dependency(text,domain)) break
     if(earlierTurn(text)) skip=1
     links++
   }
-  return !skip && (domains.size || tools.length) ? {domain:[...domains].join("+")||null,tools,skills:[],extra:new Set()} : null
+  return !skip && (domains.size || restored) ?
+    {domain:[...domains].join("+")||null,restored,precise:!!restored,tools:[],skills:[],extra:new Set()} : null
+}
+
+// rc.5 wraps both runtime exceptions and parser failures in the same error.
+// Verify the cited source fails static parsing in both host modes. Never
+// execute it, keep its contents or infer a safe retry from error text alone.
+function parseFailure(session,seq,d) {
+  if(d.error?.name!=="CodeRunFailedError" || d.error.code!=="CODE_RUN_FAILED" ||
+     d.message?.isError!==true || d.message.content?.length!==1 ||
+     typeof nodeModule.stripTypeScriptTypes!=="function")return false
+  const [block]=d.message.content
+  const match=block?.type==="text" && typeof block.text==="string" &&
+    /^Error: code run failed \(exception\): ([^\r\n]+)\nFile sandbox: (?:read-only|workspace-write|danger-full-access)\.$/.exec(block.text)
+  if(!match)return false
+  try {
+    const refs=session.eventAt(seq)?.sourceEventSeqs
+    if(refs?.length!==1 || !Number.isSafeInteger(refs[0]) || refs[0]<0 || refs[0]>=seq)return false
+    const call=session.eventAt(refs[0]), c=call?.data
+    if(call?.type!=="tool/call" || c?.name!=="run_code" || c.turn!==d.turn || c.step!==d.step ||
+       c.callId!==d.message.toolCallId || c.callId!==d.message.source?.callId ||
+       typeof c.arguments!=="string" || c.arguments.length>4096)return false
+    const args=JSON.parse(c.arguments)
+    if(typeof args?.code!=="string" || args.code.length>2048 ||
+       Object.keys(args).some(k=>k!=="code" && k!=="description"))return false
+    let matched=false
+    for(const source of [args.code,"async function __dsh_program__() {\n"+args.code+"\n}"]) {
+      try {nodeModule.stripTypeScriptTypes(source);return false}
+      catch(e) {
+        if(!(e instanceof SyntaxError) || e.code!=="ERR_INVALID_TYPESCRIPT_SYNTAX")return false
+        if(e.message===match[1])matched=true
+      }
+    }
+    return matched
+  } catch {return false}
 }
 
 // Track receipts only for an explicit read. A proposed tool call, a skill
@@ -1257,19 +1646,18 @@ function observeLookup(r,{type,data:d,seq}) {
   // Only assist a failed parse before any dispatch. Never enqueue another
   // step or assume that a failed program could not have performed a write.
   if(r.estimateMode==="ptc" && r.mayCheck && r.plan?.target && !r.repairUsed) {
-    if(type==="approval/asked" || type==="approval/decided" || type==="tool/ptc-dispatch" ||
-       type==="tool/call" && (d.name!=="run_code" || r.parseRoot)) r.noRepair=true
+    if(type==="approval/asked" || type==="approval/decided" || type==="tool/ptc-dispatch" || type==="tool/ptc-dispatch-start" ||
+       type==="tool/call" && (d.name!=="run_code" || r.parseRoot || r.attempted || r.skillCall?.id!==d.callId)) r.noRepair=true
     if(type==="tool/call" && d.name==="run_code") r.parseRoot=d.callId
     if(type==="tool/result" && r.parseRoot && r.parseRoot===(d.message?.source?.callId??d.message?.toolCallId)) {
       r.parseRoot=null
-      const blocks=d.message?.content
-      r.parseFailed=!r.noRepair && d.message?.isError===true && blocks?.length===1 &&
-        blocks[0]?.type==="text" && /^(?:SyntaxError:|Unexpected token\b|Invalid TypeScript syntax\b)/i.test(blocks[0].text)
+      r.parseFailed=!r.noRepair && parseFailure(r.agent.session,seq,d)
     }
   }
   // Loading one skill only reads instructions. Require the whole call chain
   // before allowing the missing lookup check. Other attempts stay terminal.
-  if(type==="approval/asked" || type==="approval/decided") r.attempted=true
+  if(type==="approval/asked" || type==="approval/decided" ||
+     type==="tool/ptc-dispatch-start" && d.name!=="skill") r.attempted=true
   if(type==="assistant/message") {
     const calls=d.message?.content?.filter(b=>b.type==="tool-call")
     if(calls?.length) {
@@ -1294,19 +1682,28 @@ function observeLookup(r,{type,data:d,seq}) {
     else skill.inner=true
   }
   const matches=()=>r.plan?.target ? d.name===r.plan.target :
-    r.tools.includes(d.name) && !changesData.test(d.name) && !lifecycle.test(d.name)
+    r.tools.includes(d.name) && r.plan && !r.plan.unsafe.has(d.name) &&
+      !changesData.test(operation(d.name)) && !lifecycle.test(operation(d.name))
   if(type==="tool/call" && d.name==="run_code" && d.callId && !d.isError && !d.error)
     r.outer.set(d.callId,seq)
+  // A retry can be interrupted before a dispatch outcome exists. Revoke
+  // the prior receipt on start, even when the outer result is synthetic.
+  if(type==="tool/ptc-dispatch-start" && matches()) {
+    r.confirmed=false
+    if(!d.subCallId || !r.outer.has(d.rootCallId)) r.incompleteRead=true
+    else (r.openReads??=new Map()).set(d.subCallId,d.rootCallId)
+  }
   if((type==="tool/call" || type==="tool/ptc-dispatch") && matches()) {
     // A second read can fail after the first succeeded. Track outstanding
     // roots separately, and never guess a parent for an unbound dispatch.
     const ptc=type==="tool/ptc-dispatch"
     const id=ptc ? d.rootCallId??d.parentCallId : d.callId
+    if(ptc && r.openReads?.get(d.subCallId)===id) r.openReads?.delete(d.subCallId)
     r.confirmed=false
     r.reads++
     if(typeof id!=="string" || !id || d.isError || d.error ||
        ptc!==(r.estimateMode==="ptc") || (ptc && !r.outer.has(id))) r.incompleteRead=true
-    else r.lookup.set(id,{call:ptc?r.outer.get(id):seq,dispatch:ptc?seq:undefined})
+    else r.lookup.set(id,{binding:d.name,call:ptc?r.outer.get(id):seq,dispatch:ptc?seq:undefined})
   }
   if(type==="tool/result") {
     const id=d.message?.source?.callId??d.message?.toolCallId
@@ -1319,7 +1716,7 @@ function observeLookup(r,{type,data:d,seq}) {
     if(proof) {
       r.lookup.delete(id)
       if(!ok) r.incompleteRead=true
-      r.confirmed=!r.incompleteRead && !r.lookup.size
+      r.confirmed=!r.incompleteRead && !r.lookup.size && !r.openReads?.size
       if(r.confirmed && r.reads===1) {
         r.receipt=seq
         r.proof=proof
@@ -1337,7 +1734,8 @@ function remember(r) {
   const single=r.confirmed && r.reads===1 && r.proof
   return {anchor:r.anchor,unverified,missedRead,receipt:single?r.receipt:null,proof:single||null,
     read:single && r.plan?.target && r.tools.length===1 ? r.read : null,
-    domain:r.domain,sdkOrder:r.sdkOrder,tools:[...r.tools],skills:[...r.skills],extra:new Set(r.extra),exporting:r.exporting}
+    domain:r.domain,sdkOrder:r.sdkOrder,precise:!!r.plan?.precise,
+    tools:[...r.tools],skills:[...r.skills],extra:new Set(r.extra),exporting:r.exporting}
 }
 
 // An in-place rewind can keep the session object but change its visible tip.
@@ -1349,12 +1747,11 @@ function currentTask(session,last) {
   for(let i=nodes.length-1;i>=0;i--) {
     const e=session.eventAt(nodes[i])
     if(e?.type!=="user/message" || e.data?.source?.kind!=="user") continue
-    if(nodes[i]!==last.anchor) return
+    if(nodes[i]!==last.anchor || !intactMessage(session,e)) return
     if(last.proof) {
       const result=nodes.lastIndexOf(last.receipt)
-      const dispatch=last.proof.dispatch==null ? result : nodes.lastIndexOf(last.proof.dispatch,result-1)
-      if(result<=i || dispatch<=i || nodes.lastIndexOf(last.proof.call,dispatch-1)<=i)
-        return {...last,unverified:1,receipt:null,read:null}
+      const shown=visibleProof(session,nodes,result,i,last.proof)
+      if(!shown)return {...last,unverified:shown===null?last.unverified:1,receipt:null,read:null}
     }
     return last
   }
@@ -1407,7 +1804,7 @@ async function admitSkill(r,decision,signal) {
     const base=item.resourceBase
     if(base!==undefined && (base?.kind!=="directory" || base.host!=null ||
        typeof base.path!=="string" || !base.path || /^(?:[\\/]{2}|[a-z]+:\/\/)/i.test(base.path))) return
-    return meter.skillMessage(item)
+    return meter.skillMessage(item,!sheet && plan.visible.has(plan.target) ? plan.readField : undefined)
   } finally {limit.removeEventListener("abort",cancel)}
 }
 
@@ -1420,7 +1817,7 @@ export function mountRouting(ctx,meter,auto) {
     if(sessions.get(session)!==r) return
     if(r.sheet && !r.expanded && !r.skip && r.anchor!=null)
       sheets.set(session,{tool:r.sheet.name,anchor:r.anchor,call:r.sheet.call,dispatch:r.sheet.dispatch,receipt:r.sheet.receipt,turn:r.turn})
-    else if(r.skip || r.expanded || r.exporting && !r.existingFile) sheets.delete(session)
+    else if(r.skip || r.expanded || r.exporting && !r.existingFile && !r.passive) sheets.delete(session)
     if(!r.expanded && !r.skip) {
       previous.set(session,remember(r))
       // Only receipt status, operation class and surface position survive.
@@ -1458,6 +1855,8 @@ export function mountRouting(ctx,meter,auto) {
       r.failed=count===null
       if(r.failed) return "No match. Answer directly if possible. Otherwise refine query or request full=true."
       if(count) return "Added "+count+" for next step."
+      if(hit.later) return "Registration changed. Check the next step's declarations before use."
+      if(hit.pending) return "Already requested for the next step. Check its declarations before use."
       if(hit.tool && /^[a-zA-Z_][a-zA-Z0-9_.-]{0,95}$/.test(hit.tool)) {
         const target=r.estimateMode==="ptc" ? "tools["+JSON.stringify(hit.tool)+"] via run_code" : JSON.stringify(hit.tool)
         return "Already available. Use "+target+" directly if needed. No further expansion is necessary."
@@ -1470,7 +1869,9 @@ export function mountRouting(ctx,meter,auto) {
     if (!agent?.session) return
     let r=sessions.get(agent.session)
     if(r && turn<r.turn) return
-    if(r && (r.agent!==agent || r.turn!==turn)) {end(r);r=null}
+    // A new user request can arrive between steps of one host turn. Keep
+    // injected corrections on the original request, isolate ordinary claims.
+    if(r && (r.agent!==agent || r.turn!==turn || !r.claims && message.source?.kind==="user")) {end(r);r=null}
     if(!r) {
       r={agent,session:agent.session,meter,turn,claims:0,domain:null,removed:0,mcp:0,omittedSections:0,tools:[],skills:[],extra:new Set()}
       sessions.set(agent.session,r)
@@ -1483,7 +1884,9 @@ export function mountRouting(ctx,meter,auto) {
       const selection=agent.model?.current()
       const follow=followUp(message)
       const allowed=++r.claims===1 && selection?.provider && selection?.model && !r.expanded
-      const {text,domain,independent,contextual,supplied,boundedRecap}=allowed && !follow ? historyRecall(message)??requestRoute([message]) : {text:"",domain:null}
+      const root=allowed && !follow ? agent.ctx.tools.getAll(agent) : undefined
+      const ptc=programOnly(root)
+      const {text,domain,independent,contextual,supplied,boundedRecap}=allowed && !follow ? historyRecall(message)??requestRoute([message],ptc) : {text:"",domain:null}
       const linked=allowed && !independent && (follow || dependency(text,domain))
       const recent=currentTask(agent.session,previous.get(agent.session))
       const last=!linked ? null : earlierTurn(text) ? resume(agent.session,1) : recent??resume(agent.session)
@@ -1497,17 +1900,20 @@ export function mountRouting(ctx,meter,auto) {
       r.supplied=!!supplied
       r.filenameOnly=!!(r.exporting && text && !follow &&
         /(?:^|[，。；,;.!！]\s*)(?:(?:只|仅)(?:需|要)?(?:告诉我|返回|回复|输出|提供)(?:生成的|导出的|实际的)?文件名|(?:only (?:return|give me|reply with)|reply only with) (?:the )?(?:file ?name)|(?:return |reply with )?(?:the )?file ?name only)[。！.!]?\s*$/i.test(text) &&
-        !/交付|发送|发给|发我|传给|传我|上传|提供文件|附上|附带|附件|下载|链接|分享|展示|提交|呈现|交给|交还|\b(?:present|send|attach|share|deliver|download|link|upload)\b/i.test(text))
+        !delivery.test(text))
       r.existingFile=!!(text && !follow && !/技能|指南|[$@]|\b(?:skill|guide)s?\b/i.test(text) &&
         /(?:刚才|之前|上面|已有|现有|已生成|刚生成|\b(?:existing|previous|already created)\b)/i.test(text) &&
         /交付|提供下载|\bpresent\b/i.test(text) &&
         /(?:不要|不用|无需|别)重(?:新)?(?:做|建|导出|生成)|\b(?:without|do not|don't) (?:re-?)?(?:creat|generat|export)/i.test(text))
       r.sdkOrder=inherited?.sdkOrder
+      r.precise=!!inherited?.precise
       r.tools=inherited?.tools.slice()??[]
       r.skills=inherited?.skills.slice()??[]
       r.extra=new Set(inherited?.extra)
       r.skip=!allowed
-      const explicitRead=allowed && !follow && !inherited ? readIntent(domain,text) : null
+      r.plain=!!text
+      r.passive=ptc && nonAction.test(text)
+      const explicitRead=allowed && !follow && !inherited && !r.passive ? readIntent(domain,text,ptc,message.content?.[0]?.text) : null
       r.read=explicitRead
       r.linkedTools=inherited ? new Set(inherited.tools) : null
       r.sheetExport=domain?.split("+").includes("spreadsheet") && r.exporting && /导出|整理成|保存为|生成(?:一份|一个|一张)?(?:新的?)?\s*(?:excel|xlsx|电子表格|表格)|\bexport\b/i.test(text) &&
@@ -1532,20 +1938,22 @@ export function mountRouting(ctx,meter,auto) {
       r.narrowFollow=!!(explicitRead && refersBack && recent?.exporting &&
         recent.domain?.split("+").includes(domain) &&
         !/换(?:一?个)?(?:话题|任务)|新话题|忽略|独立|不相关|全新|仅|只用/.test(text))
+      const justRead=ptc && /(?:刚刚?|方才|本轮)(?:查到|查询的|搜到|搜索的)/.test(text)
       r.gap=!!(allowed && !earlierTurn(text) && recent?.unverified &&
-        (linked || sameSubject || contextual && /刚才|上一轮|上述|上面|之前的|前面的|根据前文/.test(text)) &&
+        (linked || sameSubject || justRead || contextual && /刚才|上一轮|上述|上面|之前的|前面的|根据前文/.test(text)) &&
         !/换(?:一?个)?(?:话题|任务)|新话题|忽略|不相关|独立/.test(text))
       r.missedRead=r.gap ? recent?.missedRead : null
       // Returning to a cited source after a topic switch is not a new lookup.
       // Use the visible chain, not hidden branches or compacted-away turns.
       const cited=domain && !explicitRead &&
-        /刚才|此前|之前|上一|上面|再改|重新算|根据|按.{0,12}(?:邮件|笔记|股价|行情)|比.{0,12}邮件|earlier|previous/i.test(text) &&
+        (justRead || /刚才|此前|之前|上一|上面|再改|重新算|根据|按.{0,12}(?:邮件|笔记|股价|行情)|比.{0,12}邮件|earlier|previous/i.test(text)) &&
         !/换个|忽略|新话题|独立|全新|从头|不相关/.test(text)
       if(cited && gaps.get(agent.session)?.some(x=>turn>x.turn && turn-x.turn<=8 &&
         domain.split("+").includes(x.domain) && agent.session.surface?.nodes?.includes(x.anchor))) r.gap=true
       // One verified, narrow read may remain available for its immediate
       // calculation. Avoid switching away and back; never carry a write.
       const related=contextual && recent?.read && !recent.unverified &&
+        (!ptc || recent.read==="search" || !/人数|每人|每位|报名|人均/.test(text)) &&
         /上面|上述|刚才|[这那](?:两|几|些|三|四|\d+)(?:项|笔|组|场)/.test(text) &&
         /合计|一共|总共|还剩/.test(text) &&
         !/换个|新话题|不用|不要|无需|不必|只用|仅用|根据前文/.test(text)
@@ -1553,6 +1961,8 @@ export function mountRouting(ctx,meter,auto) {
       // query argument or result content is used to satisfy a new request.
       r.menuReceipt=recent?.read && !recent.unverified && recent.receipt!=null &&
         agent.session.surface?.nodes?.includes(recent.receipt) ? recent.receipt : null
+      r.menuSkill=r.menuReceipt!=null && recent.proof?.dispatch!=null && recent.skills.length===1 &&
+        primaryDomain(recent.skills[0])===recent.domain && recent.domain!==domain ? recent.skills[0] : null
       // A calculation linked to a confirmed search can keep that lookup
       // without reopening the server's write tools. No fresh result is assumed.
       if(!domain && !follow && inherited?.read==="search" && r.menuReceipt!=null &&
@@ -1571,7 +1981,8 @@ export function mountRouting(ctx,meter,auto) {
       if(r.existingFile && !follow && !r.gap && (!domain || domain==="spreadsheet") &&
          handoffOnly(text)) r.handoff=sheets.get(agent.session)
       r.strictMenu=!allowed || follow || /mcp__|禁止|禁用|不得|不许|不要调用|不要使用|不调用|不用工具|无需工具|不使用工具|仅可|只能用|仅使用|仅限|\b(?:only use|use only|do not use|never use)\b/i.test(text)
-      capture(r,text)
+      r.noRepair=r.strictMenu || /重试|再试|(?:只|仅|限|最多|至多)(?:允许)?(?:查(?:询)?|试|运行|尝试)?\s*(?:一|1)\s*次|尝试一次|失败(?:就|即|则|后|时)?停|(?:勿|别|禁止)重复|(?:一|1)次后停|\b(?:retr(?:y|ies)|once|(?:one|single|second) attempt|try again)\b/i.test(text)
+      capture(r,commandText(message,text),inherited?.restored,root)
       // Only close a self-contained restatement already vetted by localAnswer.
       // Do not change the visible tool schema or carry this into the next turn.
       r.restate=!!(allowed && !follow && contextual && !r.gap && !r.extra.size &&
@@ -1583,9 +1994,9 @@ export function mountRouting(ctx,meter,auto) {
       if(r.existingFile && !/\.xlsx?\b|\.xlsm\b|[\\/]|上上|更早|第[一二三\d]|\bfirst\b/i.test(text)) {
         const last=sheets.get(agent.session), nodes=agent.session.surface?.nodes
         r.missingFile=last && turn>last.turn && turn-last.turn<=8 && nodes?.includes(last.anchor) &&
-          (last.receipt==null || !nodes.includes(last.receipt))
+          !priorExport(agent.session,last,last.tool,turn,r.estimateMode==="ptc")
       }
-      if(!related && r.plan && r.tools.length && (explicitRead || /^(?:mail|notes|finance|weather)$/.test(domain) &&
+      if(!r.passive && !related && r.plan && r.tools.length && (explicitRead || /^(?:mail|notes|finance|weather)$/.test(domain) &&
         /查|搜索|检索|获取|搜一下|\b(?:lookup|look up|search|fetch|find)\b/i.test(text) &&
         !/发送|修改|删除|发布|保存|导出|下单|\b(?:send|delete|save|update)\b/i.test(text))) {
         r.lookup=new Map();r.outer=new Map()
@@ -1605,13 +2016,18 @@ export function mountRouting(ctx,meter,auto) {
   },{prepend:true})
   ctx.on("agent/pre-step",async ({agent,turn,step,messages,signal},next)=>{
     const r=current(agent)
-    if(r?.turn===turn) release(r) // Both ToolStep and PTC bindings have now been pinned.
+    if(r && r.turn===turn) {
+      checkGuidance(r)
+      release(r) // Both ToolStep and PTC bindings have now been pinned.
+    }
     const decision=await next()
     if (!r || r.skip || r.turn!==turn || signal?.aborted || current(agent)!==r) return decision
     try {
       // Charge the turn-local hint before routeCatalog takes its snapshot.
-      const initial=step===1 && !r.expanded && r.plan?.active && decision?.kind==="enter" &&
-        messages?.length===1 && messages[0].source?.kind==="user"
+      // An explicit present-only handoff can have an unfiltered registry.
+      // Still warn about an unconfirmed export, without narrowing its tools.
+      const initial=step===1 && !r.expanded && (r.plan?.active || r.missingFile && r.handoff && r.declared) &&
+        decision?.kind==="enter" && messages?.length===1 && messages[0].source?.kind==="user"
       const ptc=r.estimateMode==="ptc"
       let hint=null
       if(initial && r.missingFile) hint=meter?.missingFile?.()
@@ -1620,10 +2036,10 @@ export function mountRouting(ctx,meter,auto) {
         decision?.kind==="enter" && /^[a-zA-Z_][a-zA-Z0-9_.-]{0,95}$/.test(r.plan?.target??"")) {
         r.repairUsed=true
         hint=meter?.readError?.(r.plan.target)
-      } else if(initial && r.filenameOnly) {
+      } else if(initial && r.filenameOnly && (!ptc || !r.exportBinding || r.plan.visible.has(r.exportBinding))) {
         const again=(ptc || r.plan.exportField) && !r.supplied && r.exportBinding &&
           priorExport(agent.session,sheets.get(agent.session),r.exportBinding,turn,ptc)
-        hint=meter?.filename?.(r.supplied,ptc,r.exportBinding,again,r.plan.exportField)
+        hint=meter?.filename?.(r.supplied,ptc,r.exportBinding,again,r.plan.exportField,r.skillGuide,ptc && r.gap)
       } else if(initial && r.boundedRecap && !r.gap && !r.extra.size) hint=meter?.recap?.(r.boundedRecap==="latest")
       else if(initial && r.reuse) hint=meter?.reuse?.()
       const charge=hint=>{
@@ -1631,7 +2047,7 @@ export function mountRouting(ctx,meter,auto) {
         r.sectionEstimate=cost==null || r.sectionEstimate==null ? null : r.sectionEstimate-cost
       }
       if(hint) charge(hint)
-      const routed=routeCatalog(decision,r,messages)
+      const routed=routeCatalog(decision,r,messages,step)
       if(initial && r.pinnedSkill && !r.existingFile && !r.reuse &&
          ((!hint && !r.exporting) || (r.filenameOnly && r.sheetExport && !r.missingFile))) {
         let skill
@@ -1661,10 +2077,44 @@ export function mountRouting(ctx,meter,auto) {
     const r=sessions.get(session)
     if (!r || (event.data?.turn!=null && event.data.turn!==r.turn &&
         !(event.type==="turn/start" && event.data.turn>r.turn))) return
+    // Replayed boundaries must not drop a request or reinstall a tool mask
+    // after the host has already pinned and released it for a later step.
+    if(event.type==="turn/start" && event.data?.turn===r.turn) return
+    const step=event.data?.step
+    if(event.type==="step/start") {
+      if(step!=null && r.step!=null && step<=r.step) return
+      r.step=step
+      r.closed=false
+    } else if(event.type==="step/end" || event.type==="assistant/message" ||
+              event.type==="tool/call" || event.type==="tool/ptc-dispatch-start" ||
+              event.type==="tool/ptc-dispatch" || event.type==="tool/result") {
+      if(r.closed || step!=null && r.step!=null && step!==r.step) return
+    }
     if(event.type==="user/message" && event.data?.source?.kind==="user") r.anchor=event.seq
+    if(r.menuCommit && event.type==="user/message" && event.data?.source?.kind==="skill-catalog") {
+      const {id,step,anchor}=r.menuCommit, menu=event.data.source
+      r.menuCommit=null
+      if(!r.closed && step===r.step && event.surfaceOp==="append" && event.data.id===id &&
+         menu.form==="catalog" && !menu.incomplete && menu.routerTotal===r.catalog?.length &&
+         Array.isArray(menu.entries) && menu.entries.length===r.visibleSkills.size &&
+         menu.entries.every(e=>r.visibleSkills.has(e?.name))) activeMenus.set(menu,anchor)
+    }
+    // A retry can be named directly and need not match the export grammar.
+    // Invalidate the old success even if this new attempt has no usable receipt.
+    if(event.type==="tool/call" || event.type==="tool/ptc-dispatch-start" || event.type==="tool/ptc-dispatch") {
+      const last=sheets.get(session)
+      if(last && last.tool===event.data?.name && !r.sheet)
+        sheets.set(session,{tool:last.tool,anchor:r.anchor,turn:r.turn})
+    }
     try {observeSheet(r,event);observeLookup(r,event);notice(r,event)} catch { /* malformed optional hint */ }
     if (event.type==="step/start") metricsByStep.set(event,counts(r))
     if (event.type==="step/end") {
+      r.closed=true
+      r.menuCommit=null
+      if(r.sheet) {r.sheet.programs.clear();r.sheet.pending=undefined}
+      if(r.lookup?.size) {r.lookup.clear();r.incompleteRead=true}
+      if(r.openReads?.size) {r.openReads.clear();r.incompleteRead=true}
+      r.outer?.clear()
       if(auto && !r.skip && !r.expanded && r.claims===1) {
         try {auto.observe(session,event,counts(r),r.plan?.deny,r.catalog)} catch { /* optional measurement */ }
       }

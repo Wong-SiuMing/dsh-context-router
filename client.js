@@ -367,13 +367,13 @@ window.__ModuleLoader__.load({
         h("header",{style:{display:"flex",alignItems:"baseline",gap:10,flexWrap:"wrap",paddingBottom:12,borderBottom:border}},
           h("img",{src:iconURL,width:32,height:32,alt:"",style:{alignSelf:"center",flexShrink:0}}),
           h("strong",{style:{fontSize:17}},t("title")),
-          h("span",{style:muted},"v0.16.6"),
+          h("span",{style:muted},"v0.16.9"),
           h("span",{style:{...muted,marginInlineStart:"auto"}},[v.provider,v.model].filter(Boolean).join(" / ") || t("unknown")," · ",t(v.mode)," · ",t(v.routeState))),
         h(QuickStatus,{v,t}),
         h("details",{style:{marginTop:12}},h("summary",{style:summary},h("span",{style:label},t("layers"))),
           h("p",{style:{...muted,marginBlock:8}},t("flow")),
           h("ul",{style:{marginBlock:8,paddingInlineStart:20}},["layerRules","layerSkills","layerTools","layerHistory"].map(key=>h("li",{key,style:{marginBlock:5}},t(key))))),
-        h("details",{style:{marginTop:14}},h("summary",{style:summary},h("span",{style:label},t("details"))),h(Inspector,{v,t})))
+        h(Inspector,{v,t}))
     }
     function QuickStatus({v,t}) {
       const React = require("react"), h = React.createElement
@@ -421,16 +421,27 @@ window.__ModuleLoader__.load({
     }
     function Inspector({v,t}) {
       const React = require("react"), h = React.createElement
+      const [open,setOpen] = React.useState(false), [metrics,setMetrics] = React.useState(false)
       const [filter,setFilter] = React.useState("all"), [query,setQuery] = React.useState("")
       const [limit,setLimit] = React.useState(30)
-      const results = v.items.filter(x=>(filter === "all" || (filter === "used" ? x.used : !x.used)) &&
-        [x.name,...x.groups,...x.groups.map(g=>t(g))].join(" ").toLowerCase().includes(query.trim().toLowerCase()))
+      const details=body=>h("details",{style:{marginTop:14},onToggle:e=>setOpen(e.currentTarget.open)},
+        h("summary",{style:summary},h("span",{style:label},t("details"))),body)
+      // Retain the controls across toggles, without building hidden rows on every event.
+      if(!open) return details(null)
+      const needle=query.trim().toLowerCase(), labels=new Map()
+      const group=g=>{
+        if(!labels.has(g)) labels.set(g,t(g))
+        return labels.get(g)
+      }
+      const results = !needle && filter==="all" ? v.items : v.items.filter(x=>
+        (filter==="all" || (filter==="used" ? x.used : !x.used)) &&
+        (!needle || [x.name,...x.groups,...x.groups.map(group)].join(" ").toLowerCase().includes(needle)))
       const fields = {window:num(v.window),input:num(v.input),inputTotal:num(v.inputTotal),output:num(v.output),cache:num(v.cache),cacheWrite:num(v.cacheWrite),
         first:ms(v.firstMs),time:ms(v.modelMs),toolTime:ms(v.toolMs),retry:num(v.retries),
         count:num(v.tools)+" / "+num(v.skills),toolBasis:num(v.routing?.basis?.tools),skillBasis:num(v.routing?.basis?.skills),sessionInput:num(v.totals.inputTokens),
         sessionCache:v.totals.inputTokens && v.totals.readTokens!=null ? (100*v.totals.readTokens/v.totals.inputTokens).toFixed(1)+"%" : "—",
         evaluated:num(v.totals.evaluated),skipped:num(v.totals.skipped),changes:num(v.totals.changes)}
-      return h("section",{style:{padding:"14px 0 10px",fontVariantNumeric:"tabular-nums"}},
+      return details(h("section",{style:{padding:"14px 0 10px",fontVariantNumeric:"tabular-nums"}},
         h("div",{style:row},t("route"),h("strong",null,[v.provider,v.model].filter(Boolean).join(" / ") || "—"),
           h("span",{style:muted},t(v.routeState))),
         v.untracked && h("div",{role:"status"},t("untracked")),
@@ -439,7 +450,8 @@ window.__ModuleLoader__.load({
           ["all","used","unused"].map(k=>h("button",{key:k,type:"button","aria-pressed":filter===k,style:{...ctrl,cursor:"pointer",fontWeight:filter===k?700:400,borderColor:filter===k?"currentColor":palette.border},onClick:()=>{setFilter(k);setLimit(30)}},t(k)))),
         h("div",{style:{...row,marginTop:6}},t("matched")+" "+num(results.length)+" / "+num(v.items.length),
           (query || filter!=="all") && h("button",{type:"button",style:ctrl,onClick:()=>{setQuery("");setFilter("all");setLimit(30)}},t("clear"))),
-        h("details",null,h("summary",{style:{cursor:"pointer"}},t("metrics")," · ",t("sessionCache")," ",fields.sessionCache),
+        h("details",{open:metrics,onToggle:e=>setMetrics(e.currentTarget.open)},
+          h("summary",{style:{cursor:"pointer"}},t("metrics")," · ",t("sessionCache")," ",fields.sessionCache),
         h("dl",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(130px,100%),1fr))",gap:8}},
           Object.entries(fields).map(([key,value])=>h("div",{key},h("dt",{style:muted},t(key)),h("dd",{style:{margin:0,fontWeight:600}},value)))),
         h("p",{style:muted},t("hint"))),
@@ -447,10 +459,10 @@ window.__ModuleLoader__.load({
           filter==="used" && !v.items.some(x=>x.used) ? "noCalls" : "empty")),
         results.slice(0,limit).map(x=>h("div",{key:x.kind+":"+x.name,style:{...row,padding:"5px 0",borderBottom:border}},
           h("span",{style:{...muted,minWidth:82}},t(x.kind)),h("code",{style:{flex:"1 1 135px",minWidth:0}},x.name),
-          h("span",{style:muted},x.groups.map(g=>t(g)).join(" / ")),
+          h("span",{style:muted},x.groups.map(group).join(" / ")),
           h("span",{style:{minWidth:80,textAlign:"end"}},num(x.chars)+" "+t("chars")),
           h("span",{style:{minWidth:70,textAlign:"end",fontWeight:x.used?650:400,...(x.used?{}:muted)}},t(x.used?"used":"declared")))),
-        results.length>limit && h("button",{type:"button",style:ctrl,onClick:()=>setLimit(limit+30)},t("more")))
+        results.length>limit && h("button",{type:"button",style:ctrl,onClick:()=>setLimit(limit+30)},t("more"))))
     }
     return {inject:["slots","locale"],apply(ctx){
       ctx.effect(()=>ctx.locale.register(ns,messages),"context-router: locale")

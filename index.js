@@ -27,9 +27,10 @@ function estimateMeter(ctx) {
       return cost
     }
     return {
-      skillMessage:skill=>host("dsh-llm").createUserMessage({
+      skillMessage:(skill,field)=>host("dsh-llm").createUserMessage({
         source:{kind:"context-router-skill",name:skill.name},
-        content:[{type:"text",text:"<system-reminder>DSH already loaded this skill. Read and follow it directly. Reload only if required or requested.</system-reminder>\n"+
+        content:[{type:"text",text:"<system-reminder>DSH already loaded this skill. Read and follow it directly. Reload only if required or requested."+
+          (field?" This lookup requires {"+field+": string}.":"")+"</system-reminder>\n"+
           host("dsh-skill").renderSkillContent(skill)}]
       }),
       missingFile:()=>host("dsh-llm").createUserMessage({
@@ -50,14 +51,19 @@ function estimateMeter(ctx) {
           ? "<system-reminder>仅按本次对话逐项回答所问的最新值，不附带已被更正的旧值。无法确定时如实说明，不猜测。</system-reminder>"
           : "<system-reminder>本次摘要按用户列出的字段逐项给出最终值。只填所问的值，不附加未要求的标题、来源、括注或举例，也不要复述排除项。</system-reminder>"}]
       }),
-      filename:(supplied,ptc,binding,again,field)=>host("dsh-llm").createUserMessage({
+      filename:(supplied,ptc,binding,again,field,guide,gap)=>host("dsh-llm").createUserMessage({
         source:{kind:"context-router-filename"},
-        content:[{type:"text",text:"<system-reminder>"+(ptc
+        content:[{type:"text",text:"<system-reminder>"+(ptc && !guide
           ? "Reuse fully visible, unchanged skill instructions without reloading unless a fresh load is requested or required. "
-          : "")+(again && field
+          : "")+(gap
+          ? "Required skills and verified data are prerequisites. Do not export unverified values. "
+          : again && field
           ? "After required skills, if confirmed inputs suffice, pass the requested fields as text in "+JSON.stringify(field)+" to "+(ptc?"tools["+JSON.stringify(binding)+"]":JSON.stringify(binding))+". "+(ptc?"Inspect":"Check")+" the receipt. Copy the exact filename from this call only. "
           : again
           ? "Use current confirmed values when sufficient. After required skills, inspect one tools["+JSON.stringify(binding)+"] result. Use only the requested fields and required inputs. "
+          : ptc && binding && field
+          ? (supplied ? "Use the confirmed rows as supplied. " : "Use confirmed data if sufficient. ")+
+            "If permitted after required skills, inspect(await tools["+JSON.stringify(binding)+"]({"+field+": rowsText})). Use one string for all columns. Omit unrequested options. Copy the exact returned filename. "
           : supplied
           ? "Use the confirmed rows as supplied. After required skills, export directly and "+(ptc?"inspect":"read")+" the returned filename. "
           : ptc && binding ? "After required skills, use confirmed inputs directly when sufficient. Inspect the result of tools["+JSON.stringify(binding)+"] once. "

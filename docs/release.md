@@ -2,6 +2,10 @@
 
 ## 正式版同步
 
+**v0.16.9 发布范围**　上一公开版为 v0.16.6。本次合并了 v0.16.7 至 v0.16.9 的路由、回执校验、用量计数与面板改动。版本号以 `package.json`、`package-lock.json`、`client.js` 和中英文首页为准。公开包沿用 `dsh-context-router` 和 `dshContextRouter`，只使用本机学习或手动配置的校准数据。公开仓库仅保留[汇总测试结果](benchmarks.md#ptc-0169)与合成用例。
+
+发布前，在独立配置中分别测试从上一公开版升级和全新安装。用解包或安装后的目录设置 `ROUTER_TEST_BUNDLE`，复跑[宿主检查](usage.md#development)。确认版本包、固定名安装包和远端下载的 SHA-256 一致。
+
 - 在 GitHub 创建草稿，标签用 `vX.Y.Z`，与包内版本一致。在项目根目录运行 `npm run release:pack`，将 `release/vX.Y.Z/` 下的版本包、固定名 `dsh-context-router.tgz` 和 `SHA256SUMS` 一起上传，再将草稿发布为最新正式版。对应提交应包含 [发布工作流](../.github/workflows/publish-npm.yml)。
 - [社区原帖](https://github.com/deepseek-ai/deepseek-harness/discussions/16583)使用 GitHub 最新正式版链接和 Shields.io 版本徽章，展示图片引用主分支。图片和徽章可能有缓存。历史测试数据保留测量版本。无需授权工作流编辑其他仓库的帖子。
 - npm 自动发布已关闭。发布 GitHub 正式版不会触发 npm 工作流。在 [Actions](https://github.com/Wong-SiuMing/dsh-context-router/actions/workflows/publish-npm.yml) 选择 `main` 分支手动运行，默认仅预演。勾选 `publish` 才会尝试发布最新正式版。工作流会先校验安装包的 SHA-256、包名、版本和仓库地址。
@@ -9,11 +13,11 @@
 
 ## DSH Market 同步
 
-市场采用[固定文件名的最新正式版下载地址](https://github.com/Wong-SiuMing/dsh-context-router/releases/latest/download/dsh-context-router.tgz)。[收录说明](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/contributing.md)要求这类文件名不带版本号。首次从固定版本切换需要市场合并一次 PR。之后下载链接跟随 GitHub 最新正式版，推送 main 或发布预览版不会切换下载目标。已安装的插件仍需用户自行更新。
+[市场条目](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/data/plugins/Wong-SiuMing__dsh-context-router.yml)已经使用[固定文件名的最新正式版下载地址](https://github.com/Wong-SiuMing/dsh-context-router/releases/latest/download/dsh-context-router.tgz)，符合[收录说明](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/contributing.md)。常规升级无需跨仓库提交。推送 main 或发布预览版不会切换下载目标。已安装的插件仍需[更新对应配置](usage.md#upgrade)。
 
 `npm run release:pack` 只打包一次，自动生成两份字节一致的安装包和校验清单。发布前务必上传全部三件附件。[市场工作流](../.github/workflows/sync-market.yml)在正式发布后检查固定下载与版本包摘要一致，并检查市场条目。若缺少同名文件，向对应 Release 补传同一份包，再手动预演。正常跟踪不需要跨仓库令牌。
 
-迁移尚未合并时，预演会给出待提交或已打开的 PR。保持自动写入关闭。仅在确需迁移并获授权时使用 `python .github/sync_market.py --apply`，通过环境提供具备对应仓库权限的 `DSH_MARKET_TOKEN`。不向日志、版本库或 PR 写入凭据。
+如市场条目今后变更，先运行只读预演。保持自动写入关闭。仅在确需迁移并获授权时使用 `python .github/sync_market.py --apply`，通过环境提供具备对应仓库权限的 `DSH_MARKET_TOKEN`。不向日志、版本库或 PR 写入凭据。
 
 ## 社区展示帖示例
 

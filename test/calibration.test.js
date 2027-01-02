@@ -1,6 +1,6 @@
 import {test} from "node:test"
 import assert from "node:assert/strict"
-import {mkdtemp,readFile,writeFile,rm} from "node:fs/promises"
+import {mkdtemp,readFile,writeFile,rm,utimes,mkdir,readdir} from "node:fs/promises"
 import {tmpdir} from "node:os"
 import {join} from "node:path"
 import {localCalibration} from "../calibration.js"
@@ -44,6 +44,91 @@ test("automatic pairs count cache, isolate routes, reject replay and defer to a 
   assert.equal(view([{...route,native:[[2,1,200,100,411]]}]).routing.estimatedSaved,411)
   assert.equal(view([{...route,native:[[2,1,900,100,411]]}]).calibration.source,"auto")
   assert.equal(stats.estimatedSaved,300)
+})
+
+test("automatic pairs exclude contradictory provider totals and invalid output counters",async()=>{
+  for(const [fields,accepted] of [
+    [{outputTokens:10,totalTokens:910},false],
+    [{outputTokens:10,totalTokens:1510},true],
+    [{totalTokens:1510},true],
+    [{outputTokens:-1},false]
+  ]) {
+    const auto=await localCalibration(null,meter)
+    observe(auto,false,e=>Object.assign(e[5].data.usage,fields))
+    observe(auto,true)
+    assert.equal(rows(auto).length,Number(accepted))
+  }
+})
+
+test("independent profile writers append their own pairs without replacing or replaying the shared history",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"_tmp_router-"))
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  const add=(auto,delta)=>{
+    observe(auto,false,e=>e[5].data.usage.inputTokens+=delta)
+    observe(auto,true)
+  }
+  const saved=async()=>rows(await localCalibration(dir,meter)).map(row=>row[4]).sort((a,b)=>a-b)
+  const seed=await localCalibration(dir,meter)
+  add(seed,0)
+  await seed.flush()
+  const first=await localCalibration(dir,meter),second=await localCalibration(dir,meter)
+  add(first,1)
+  await first.flush()
+  add(second,2)
+  await second.flush()
+  assert.deepEqual(await saved(),[500,501,502])
+  for(const writer of [first,second]) {
+    add(writer,3)
+    add(writer,4)
+  }
+  await Promise.all([first.flush(),second.flush()])
+  assert.deepEqual(await saved(),[500,501,502,503,503,504,504])
+})
+
+test("an expired lock recovers and shared cache rewrites retain only validated numeric history",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"_tmp_router-"))
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  const file=join(dir,"data","dsh-context-router","calibration-v1.json")
+  const auto=await localCalibration(dir,meter)
+  observe(auto,false)
+  observe(auto,true)
+  await auto.flush()
+  const [row]=JSON.parse(await readFile(file,"utf8"))
+  await writeFile(file,JSON.stringify([{...row,prompt:"private"}, {...row,key:"private"}, {...row,time:1}]))
+  await mkdir(file+".lock")
+  const stale=join(file+".lock","655454f4-96aa-4205-b5d9-494013978852.tmp")
+  await writeFile(stale,"interrupted")
+  await utimes(stale,1,1)
+  await utimes(file+".lock",1,1)
+  const writers=[auto,...await Promise.all(Array.from({length:3},()=>localCalibration(dir,meter)))]
+  for(const [i,writer] of writers.entries()) {
+    observe(writer,false,e=>e[5].data.usage.inputTokens+=i+1)
+    observe(writer,true)
+  }
+  await Promise.all(writers.map(w=>w.flush()))
+  const text=await readFile(file,"utf8")
+  assert.deepEqual(JSON.parse(text).map(x=>x.row[4]).sort(),[500,501,502,503,504])
+  assert.doesNotMatch(text,/private|prompt/)
+  assert.deepEqual(await readdir(join(dir,"data","dsh-context-router")),["calibration-v1.json"])
+})
+
+test("a live writer's staging file survives a competing save",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"_tmp_router-"))
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  const root=join(dir,"data","dsh-context-router")
+  const lock=join(root,"calibration-v1.json.lock")
+  const owner=join(lock,"655454f4-96aa-4205-b5d9-494013978852.tmp")
+  await mkdir(lock,{recursive:true})
+  await writeFile(owner,"pending")
+  // The parent directory can predate the most recent write.
+  await utimes(lock,1,1)
+  const other=await localCalibration(dir,meter)
+  observe(other,false)
+  observe(other,true)
+  await other.flush()
+  assert.deepEqual(rows(other),[[2,1,200,100,500]])
+  assert.deepEqual(await readdir(root),["calibration-v1.json.lock"])
+  assert.equal(await readFile(owner,"utf8"),"pending")
 })
 
 test("long, inherited, interrupted, retried, mismatched and non-comparable requests never form pairs",async()=>{

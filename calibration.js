@@ -1,8 +1,10 @@
 // Observe completed live cold starts only. Never send a probe or change a route.
 import {createHash,randomUUID} from "node:crypto"
-import {mkdir,open,writeFile,rename,unlink} from "node:fs/promises"
+import {mkdir,open,writeFile,rename,unlink,lstat,readdir,rmdir} from "node:fs/promises"
 import {join,isAbsolute} from "node:path"
+import {setTimeout as delay} from "node:timers/promises"
 import {sdkBase,sdkIndex} from "./router.js"
+import {counters} from "./projection.js"
 
 const hour=3600000
 const count=x=>Number.isSafeInteger(x)&&x>=0
@@ -82,10 +84,10 @@ function measure(session,end,r,meter,hidden,catalogRows) {
      !Array.isArray(header.tools) || !header.tools.length || users!==1 || !usage ||
      !count(context?.contextWindow) || !context.contextWindow ||
      ![source,context].every(x=>x.provider===route.provider&&x.model===route.model)) return
-  const amounts=[usage.inputTokens,usage.cacheReadTokens??0,usage.cacheWriteTokens??0]
-  if(!amounts.every(count)) return
-  const input=amounts.reduce((a,b)=>a+b,0)
-  if(!count(input) || !input || !count(other)) return
+  const c=counters(usage)
+  if(c.input==null || !count(other)) return
+  const input=c.input+(c.cache??0)+(c.cacheWrite??0)
+  if(!input) return
   const ptc=header.tools.some(x=>x.name==="run_code"),mode=ptc?"ptc":"native"
   if(ptc && (header.tools.length!==1 || !sdk) || !ptc && sdk) return
   if(r.basis && r.basis.mode!==mode) return
@@ -139,25 +141,72 @@ export async function localCalibration(dir,meter) {
   const seen=new WeakSet()
   let pending=[],pairs=[],writing=Promise.resolve()
   const current=x=>x.time<=Date.now() && Date.now()-x.time<30*24*hour
-  if(file) try {
-    const handle=await open(file,"r")
+  const latest=rows=>rows.filter(current).sort((a,b)=>a.time-b.time).slice(-128)
+  async function load(){
+    let handle
     try {
+      handle=await open(file,"r")
       // A normal 128-row cache is below 32 KiB even at maximum integer width.
       const stat=await handle.stat()
       if(stat.isFile() && stat.size<=65536) {
         const saved=JSON.parse(await handle.readFile("utf8"))
-        if(Array.isArray(saved)) pairs=saved.filter(valid).filter(current)
-          .sort((a,b)=>a.time-b.time).slice(-128).map(({key,time,row})=>({key,time,row}))
+        if(Array.isArray(saved)) return latest(saved.filter(valid)).map(({key,time,row})=>({key,time,row}))
       }
-    } finally {await handle.close()}
-  } catch { /* A missing or unreadable cache starts empty. */ }
-  async function save(){
-    const tmp=file+"."+randomUUID()+".tmp"
+    } catch(e) {
+      if(e.code!=="ENOENT" && !(e instanceof SyntaxError)) throw e
+    } finally {await handle?.close()}
+    return []
+  }
+  if(file) pairs=await load().catch(()=>[])
+  // Serialize the read/append/replace operation across DSH instances. Only
+  // background persistence waits, and a crashed writer's lock can expire.
+  // The owner file is also the only file that can be published. Even if
+  // two writers see the same expired directory, a late unlink or rename
+  // cannot address its successor's randomly named staging file.
+  async function reclaim(lock) {
+    const info=await lstat(lock)
+    if(!info.isDirectory() || Date.now()-info.mtimeMs<=60000) return
+    const entries=await readdir(lock)
+    if(entries.length===1 && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.tmp$/.test(entries[0])) {
+      const stale=join(lock,entries[0])
+      const owner=await lstat(stale)
+      if(owner.isFile() && Date.now()-owner.mtimeMs>60000) await unlink(stale)
+    }
+    await rmdir(lock) // Only succeeds on an empty directory.
+  }
+  async function save(pair){
+    const id=randomUUID()+".tmp",stage=file+"."+id,lock=file+".lock"
+    let dirName
     try {
       await mkdir(join(dir,"data","dsh-context-router"),{recursive:true})
-      await writeFile(tmp,JSON.stringify(pairs),{mode:0o600,flag:"wx"})
+      await mkdir(stage,{mode:0o700})
+      dirName=stage
+      await writeFile(join(stage,id),"",{mode:0o600,flag:"wx"})
+      for(let i=0;i<10;i++) {
+        try {
+          // A nonempty directory cannot replace a nonempty lock directory.
+          await rename(stage,lock)
+          dirName=lock
+          break
+        } catch(e) {
+          if(!["EEXIST","ENOTEMPTY","EACCES","EPERM","EBUSY"].includes(e.code)) throw e
+          await reclaim(lock).catch(()=>{})
+          await delay(10*(i+1))
+        }
+      }
+      if(dirName!==lock) return
+      const rows=latest([...await load(),pair])
+      const tmp=join(lock,id)
+      // Never recreate an expired writer's file in a new writer's directory.
+      await writeFile(tmp,JSON.stringify(rows),{flag:"r+"})
       await rename(tmp,file)
-    } catch { await unlink(tmp).catch(()=>{}) } // Memory-only on read-only hosts.
+    } catch { /* Memory-only on read-only hosts or after losing a lease. */ }
+    finally {
+      if(dirName) {
+        await unlink(join(dirName,id)).catch(()=>{})
+        await rmdir(dirName).catch(()=>{})
+      }
+    }
   }
   return {
     observe(session,end,stats,hidden=[],catalogRows) {
@@ -176,9 +225,10 @@ export async function localCalibration(dir,meter) {
       // Reject contradictory measurements rather than turning them into a gain.
       if(saved<0 || saved>6*cut.omitted) return
       const row=[cut.removed,cut.mcp,cut.tools,cut.catalog,saved]
-      pairs.push({key:a.key,time,row})
+      const pair={key:a.key,time,row}
+      pairs.push(pair)
       pairs=pairs.filter(current).slice(-128)
-      if(file) writing=writing.then(save)
+      if(file) writing=writing.then(()=>save(pair))
     },
     samples(route,mode) {
       const id=key(route,mode)

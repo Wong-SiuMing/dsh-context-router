@@ -32,24 +32,30 @@ function firstVisible(stream) {
   }
   return null
 }
-function counters(usage) {
-  const {inputTokens:input,outputTokens:output,cacheReadTokens:cache,cacheWriteTokens:cacheWrite}=usage??{}
-  if([input,output,cache,cacheWrite].some(n=>n!=null && number(n)==null) ||
-     number((input??0)+(cache??0)+(cacheWrite??0))==null)
-    return {input:null,output:null,cache:null,cacheWrite:null}
+export function counters(usage) {
+  const {inputTokens:input,outputTokens:output,cacheReadTokens:cache,cacheWriteTokens:cacheWrite,totalTokens:total}=usage??{}
+  const invalid={input:null,output:null,cache:null,cacheWrite:null}
+  if([input,output,cache,cacheWrite,total].some(n=>n!=null && number(n)==null)) return invalid
+  const known=(input??0)+(cache??0)+(cacheWrite??0)
+  // The optional provider total can disprove disjoint input accounting.
+  // Never infer a missing counter or guess which fields overlap.
+  const minimum=known+(output??0)
+  if(number(minimum)==null || (total!=null && (total<minimum || (input!=null && output!=null && total!==minimum))))
+    return invalid
   return {input:input??null,output:output??null,cache:cache??null,cacheWrite:cacheWrite??null}
 }
 function observed(s,d,kind) {
   if (d.name === "run_code" && kind === "native") return s
   const catalog = kind === "sdk" ? s.sdk : s.tools
   const key = catalog?.some(x=>x.name===d.name) ? kind+":"+d.name : "unknown"
-  const actual = [...s.actual,key]
+  let actual = s.actual.includes(key) ? s.actual : [...s.actual,key]
   if (d.name === "skill") {
     let arg = d.arguments
     if (typeof arg === "string" && arg.length < 4096) { try {arg = JSON.parse(arg)} catch {arg = null} }
-    actual.push(s.skills.some(x=>x.name===arg?.name) ? "skill:"+arg.name : "unknown")
+    const skill = s.skills.some(x=>x.name===arg?.name) ? "skill:"+arg.name : "unknown"
+    if (!actual.includes(skill)) actual = [...actual,skill]
   }
-  return {...s, actual:[...new Set(actual)]}
+  return actual===s.actual ? s : {...s,actual}
 }
 function fold(s,event) {
   const {type,data:d,time}=event
@@ -158,16 +164,22 @@ function fold(s,event) {
     default: return s
   }
 }
+function invalidStep(s) {
+  // Discard ambiguous request data but retain the last settled boundary.
+  // Replay can then neither reopen a billed step nor erase the turn subtotal.
+  const next={...init(),fault:true,totals:s.totals}
+  return s.turnStats ? {...next,turn:s.turn,step:s.turnStats.lastStep,turnStats:s.turnStats} : next
+}
 export function reduce(s,event) {
-  try { return fold(s,event) } catch { return {...init(),fault:true,totals:s.totals} }
+  try { return fold(s,event) } catch { return invalidStep(s) }
 }
 
 // Desktop telemetry reads the pinned request, never the legacy candidate score.
 export function reduceRuntime(s,event) {
   const d=event.data
   if(event.type==="step/start") {
-    if(number(d?.turn)==null || number(d?.step)==null) return {...init(),fault:true,totals:s.totals}
-    if(s.turn!=null && (d?.turn<s.turn || (d?.turn===s.turn && d.step<=s.step))) return s
+    if(number(d?.turn)==null || number(d?.step)==null) return invalidStep(s)
+    if(s.turn!=null && (d.turn<s.turn || (d.turn===s.turn && s.step!=null && d.step<=s.step))) return s
     const next=reduce(s,event)
     if(next.turn===s.turn && s.turnStats) return next
     return {...next,turnStats:{lastStep:null,steps:0,skipped:0,input:0,read:0,output:0,retries:0}}
@@ -175,10 +187,15 @@ export function reduceRuntime(s,event) {
   // Live telemetry does not consume the offline candidate model. User
   // messages need no second pass over all tools or an extra wire update.
   if(event.type==="user/message" && d?.source?.kind==="user") return s
+  const settled=s.step!=null && s.turnStats?.lastStep===s.step
+  // Headers and catalogs may arrive ahead of step/start. Ignore only
+  // declarations explicitly tagged for an older or already closed step.
+  if(s.turn!=null && ((number(d?.turn)!=null && d.turn<s.turn) ||
+      ((d?.turn==null || d.turn===s.turn) && number(d?.step)!=null &&
+       (d.step<s.step || (settled && d.step===s.step))))) return s
   if((event.type==="assistant/attempt" || event.type==="tool/call" || event.type==="tool/ptc-dispatch" || event.type==="tool/result") &&
-     ((d?.turn!=null && d.turn!==s.turn) || (d?.step!=null && d.step!==s.step))) return s
-  if(event.type==="assistant/message" && (d?.message?.source?.kind!=="model" ||
-     (s.step!=null && s.turnStats?.lastStep===s.step))) return s
+     (s.step==null || settled || (d?.turn!=null && d.turn!==s.turn) || (d?.step!=null && d.step!==s.step))) return s
+  if(event.type==="assistant/message" && (d?.message?.source?.kind!=="model" || s.step==null || settled)) return s
   if(event.type!=="step/end") return reduce(s,event)
   const t=s.totals, prev=s.turnStats
   if(!prev || s.step==null || (prev.lastStep!=null && s.step<=prev.lastStep) ||
@@ -223,11 +240,10 @@ function estimateView(s,mode,observations,auto) {
   const fallback={routing:r,calibration:{samples:0,confidence:"low",...(auto?{source:"learning"}:{})}}
   const b=r.basis
   if(!validBasis(b) || b.tools+b.skills>r.estimatedSaved) return fallback
-  const sample=observations.find(x=>x.provider===s.route.provider && x.model===s.route.model)
   const matching=rows=>rows.filter(([removed,mcp,tools,skills])=>
     nearby(r.removed,removed) && nearby(r.mcp,mcp) && nearby(b.tools,tools) && nearby(b.skills,skills)
   ).map(([,,tools,skills,saved])=>saved/(tools+skills))
-  const manual=matching(sample?.[mode]??[])
+  const manual=observations.flatMap(x=>same(x,s.route) ? matching(x[mode]??[]) : [])
   // Explicit matches take priority over samples learned on this installation.
   const recent=manual.length ? [] : recentRates(matching(auto?.samples(s.route,mode)??[]))
   const rates=manual.length ? manual.sort((a,b)=>a-b) : recent

@@ -91,8 +91,9 @@ function signatureIndex(text) {
 }
 // Only names from a complete, current guide may satisfy the base reference.
 // This is telemetry only. ToolStep and the host enforce actual availability.
-const baseUnion="Program-only SDK bindings:\n\n\x60\x60\x60ts\ntype ToolName=keyof PtcBase"
-export const usesBase=text=>typeof text==="string" && text.startsWith(baseUnion)
+export const activeSdk="type ToolName=keyof PtcBase"
+const oldOpening="Program-only SDK bindings:\n\n\x60\x60\x60ts\n"
+export const usesBase=text=>typeof text==="string" && (text.startsWith(activeSdk) || text.startsWith(oldOpening+activeSdk))
 export function sdkBase(guide) {
   if(typeof guide!=="string" || !guide.startsWith("## Writing code for run_code\n") ||
      !guide.endsWith("\n\x60\x60\x60"))return null
@@ -119,7 +120,12 @@ export function sdkIndex(text,base) {
   if (!text) return null
   try {
     if(usesBase(text)) {
-      const union=/^Program-only SDK bindings:\n\n\x60\x60\x60ts\ntype ToolName=keyof PtcBase((?:\|"[\w$.-]+")*);(?: \/\/ Optional output format: only listed values\. Omit if unsure\.)?\n\x60\x60\x60$/.exec(text)
+      // Sessions can still have the original fenced section in view.
+      if(text.startsWith(oldOpening)) {
+        if(!text.endsWith("\n\x60\x60\x60"))return null
+        text=text.slice(oldOpening.length,-4)
+      }
+      const union=/^((?:\|"[\w$.-]+")*);(?: \/\/ Optional output format: only listed values\. Omit if unsure\.)?$/.exec(text.slice(activeSdk.length))
       if(!union || !Array.isArray(base) || !base.length)return null
       const names=base.concat(union[1].split("|").slice(1).map(key=>JSON.parse(key)))
       return indexItems(names.map(name=>({name,chars:name.length+1})),"sdk")

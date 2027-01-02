@@ -131,6 +131,7 @@ async function verifyRoot(ptc) {
   c.provide("profileContext",{installAnchor:require.resolve("@deepseek-ai/dsh/package.json")})
   mod("dsh-tool-skill").apply(c)
   const fiber=c.plugin(plugin);await fiber
+  const probe=(ok,label)=>assert.ok(ok,(ptc?"ptc: ":"native: ")+label)
   const log=[],selection={provider:"test",model:"actual"}
   const data=new ArraySessionData({header:mod("dsh-session").buildSessionHeader("actual-root",{}),inheritedEventCount:0,events:[]},c.sessionData)
   data.surface={nodes:[]}
@@ -140,21 +141,69 @@ async function verifyRoot(ptc) {
   const dispatch=mod("dsh-agent").agentEvents(scope.ctx,agent)
   const signal=new AbortController().signal
   const {ToolStep}=mod("dsh-tools/pipeline")
-  const events=(type,data)=>{const e={type,data,seq:log.length};log.push(e);agent.session.append([e]);agent.session.surface.nodes.push(e.seq);c.emit("session/event",agent.session,e);return e}
+  const {isSurfaceEligibleType}=mod("dsh-session")
+  const {createToolResultMessage}=mod("dsh-llm")
+  let replaceCatalogId=false
+  const fixtureReceipt=[{type:"text",text:"fixture receipt"}]
+  const events=(type,data)=>{
+    // SessionStore snapshots the catalog before publishing session/event.
+    if(type==="user/message" && data.source?.kind==="skill-catalog") {
+      data=structuredClone(data)
+      if(replaceCatalogId)data.id="replacement-"+data.id
+    }
+    const e={type,data,seq:log.length}
+    if(isSurfaceEligibleType(type)) e.surfaceOp="append"
+    if(type==="tool/call" || type==="tool/result") {
+      const {turn,step}=log.findLast(x=>x.type==="step/start").data
+      e.data={turn,step,...data}
+      if(type==="tool/result" && data.message?.source?.callId) {
+        const {source:{callId},isError,content=fixtureReceipt}=data.message
+        e.data.message=createToolResultMessage({callId,content,isError})
+        const call=log.findLast(x=>x.type==="tool/call" && x.data.callId===callId && x.data.turn===turn && x.data.step===step)
+        if(call)e.sourceEventSeqs=[call.seq]
+      }
+    }
+    log.push(e)
+    agent.session.append([e])
+    if(e.surfaceOp)agent.session.surface.nodes.push(e.seq)
+    c.emit("session/event",agent.session,e)
+    return e
+  }
+  // DSH keeps the model proposal and result visible. The actual call and PTC
+  // dispatch are trace records only, linked by sourceEventSeqs and rootCallId.
+  const requestCall=({callId,name,arguments:args="{}",...rest})=>{
+    const {turn,step}=log.findLast(x=>x.type==="step/start").data
+    const message=createAssistantMessage({source:{kind:"model",...selection},content:[{type:"tool-call",id:callId,name,arguments:args}]})
+    events("assistant/message",{turn,step,message})
+    return events("tool/call",{callId,name,arguments:args,...rest})
+  }
+  const hide=e=>{
+    const s=agent.session
+    if(e.type==="tool/ptc-dispatch") {
+      // An unfinished dispatch is not a receipt. Keep the log contiguous.
+      const read=s.eventAt.bind(s)
+      s.eventAt=seq=>seq===e.seq?{...e,type:"tool/ptc-dispatch-start"}:read(seq)
+    } else {
+      const visible=e.type==="tool/call"?log[e.seq-1]:e
+      assert(visible.surfaceOp)
+      s.surface.nodes=s.surface.nodes.filter(id=>id!==visible.seq)
+    }
+  }
   const start=turn=>events("turn/start",{turn})
   const end=turn=>events("turn/end",{turn})
   const checks=[]
   agent.inject=message=>checks.push(message)
   agent.inbox={nextStep:checks,nextTurn:[]}
-  let calibrationInput,admit=false
+  let calibrationInput,beforeCapture,admit=false
   async function step(turn,step,text,exercise){
     const messages=text?[createUserMessage({source:{kind:"user"},content:[{type:"text",text}]})]:checks.splice(0)
     for(const message of messages)dispatch.emit("agent/inbox/claimed",{turn,message})
+    if(beforeCapture)beforeCapture()
     const toolStep=ToolStep.capture(scope.ctx.tools,agent)
     const assembly=await scope.ctx.systemPrompt.assemble({agent,scope:agent,modelSelection:selection,toolStep,signal,...(admit?{session:agent.session}:{})})
     if(ptc && admit) {
       const guide=assembly.sections.find(x=>x.name==="context-router:ptc-guide")?.text
-      if(assembly.sections.find(x=>x.name==="tools:sdk")?.text.includes("\ntype ToolName="))
+      if(assembly.sections.find(x=>x.name==="tools:sdk")?.text.includes("type ToolName=keyof PtcBase"))
         checkTypes(root.renderSdk(toolStep),assembly.sections)
       if(guide?.includes("interface RouterFixedArgs {")) {
         const flat=await scope.ctx.systemPrompt.assemble({agent,scope:agent,modelSelection:selection,toolStep,signal})
@@ -399,7 +448,7 @@ async function verifyRoot(ptc) {
   end(81)
   // Attach a fresh session wrapper, as after closing and reopening the tab.
   const reopen=()=>{
-    const restored=new ArraySessionData({header:mod("dsh-session").buildSessionHeader("actual-root",{}),inheritedEventCount:0,events:[...agent.session.snapshotEvents()]},c.sessionData)
+    const restored=new ArraySessionData({header:agent.session.header,inheritedEventCount:0,events:structuredClone([...agent.session.snapshotEvents()])},c.sessionData)
     restored.surface={nodes:agent.session.surface.nodes.slice()}
     agent.session=restored
   }
@@ -527,7 +576,7 @@ async function verifyRoot(ptc) {
   skills.pop()
   // Exercise DSH's incremental prompt admission as well as raw assembly.
   admit=true
-  const answer=turn=>events("assistant/message",{turn,step:1,message:{source:{kind:"model"},content:[{type:"text",text:"OK"}]}})
+  const answer=turn=>events("assistant/message",{turn,step:log.findLast(e=>e.type==="step/start").data.step,message:{source:{kind:"model"},content:[{type:"text",text:"OK"}]}})
   const receipts=["missing","error","success","unrelated",...(ptc?["inner-error","different-root"]:[])]
   for(const [i,kind] of receipts.entries()) {
     const n=100+i*3
@@ -535,14 +584,14 @@ async function verifyRoot(ptc) {
     const read=await step(n,1,"查股票行情",()=>{
       if(kind!=="missing") {
         const name=kind==="unrelated"?"skill":"stock_price"
-        events("tool/call",{name:ptc?"run_code":name,callId:"receipt",arguments:"{}"})
-        if(ptc) events("tool/ptc-dispatch",{name,arguments:{},rootCallId:kind==="different-root"?"other":"receipt",isError:kind==="inner-error"})
+        requestCall({name:ptc?"run_code":name,callId:"receipt",arguments:"{}"})
+        if(ptc) events("tool/ptc-dispatch",{name,arguments:{},rootCallId:kind==="different-root"?"other":"receipt",isError:kind==="inner-error",content:fixtureReceipt})
         events("tool/result",{message:{source:{callId:"receipt"},isError:kind==="error"}})
       }
       answer(n)
     })
     assert.deepEqual(read.guide,ptc && i===0?["active"]:[])
-    if(ptc) assert(read.sdkText.startsWith("Program-only SDK bindings:"))
+    if(ptc) assert(/^(?:Program-only SDK bindings:|type ToolName=keyof PtcBase)/.test(read.sdkText))
     assert.deepEqual(read.changes,[])
     end(n);start(n+1)
     const next=await step(n+1,1,"按刚才的结果算一下涨幅")
@@ -561,7 +610,7 @@ async function verifyRoot(ptc) {
   await step(120,1,"查一下股票现价",()=>answer(120))
   end(120);start(121)
   const linked=await step(121,1,"再查这只股票的上周行情",()=>{
-    events("tool/call",{name:ptc?"run_code":"stock_price",callId:"history",arguments:"{}"})
+    requestCall({name:ptc?"run_code":"stock_price",callId:"history",arguments:"{}"})
     if(ptc)events("tool/ptc-dispatch",{name:"stock_price",rootCallId:"history",arguments:{}})
     events("tool/result",{message:{source:{callId:"history"},isError:false}})
     answer(121)
@@ -600,7 +649,7 @@ async function verifyRoot(ptc) {
     const query=({write:"创建思源笔记",combined:"搜索思源笔记并删除旧条目",negative:"不用查股票行情"})[reason]??"查一下股票现价"
     await step(n,1,query,()=>{
       if(reason==="error"){
-        events("tool/call",{name:ptc?"run_code":"stock_price",callId:"denied",arguments:"{}"})
+        requestCall({name:ptc?"run_code":"stock_price",callId:"denied",arguments:"{}"})
         events("tool/result",{message:{source:{callId:"denied"},isError:true}})
       }
       events("assistant/message",{turn:n,step:1,interrupted:reason==="interrupted",message:{source:{kind:"model"},content:[{type:"text",text:reason==="approval"?"需要授权":"OK"}]}})
@@ -614,6 +663,33 @@ async function verifyRoot(ptc) {
   all.push("ask_user_question")
   c.tools.register(defineTool({name:"ask_user_question",description:"user confirmation ".repeat(48),
     parameters:{},output:{schema:{type:"string"},render:()=>[]},execute:async()=>"ok"}))
+  for(const [i,op] of ["search","search_and_archive"].entries()) {
+    const name="mcp__mail__"+op,turn=138+i
+    const tool=defineTool({name,description:"email "+name,parameters:{},
+      output:{schema:{type:"string"},render:()=>[]},execute:async()=>assert.fail("fixture only")})
+    const drop=c.tools.register(i?tool:{...tool,annotations:{readOnlyHint:false,destructiveHint:true}})
+    all.push(name)
+    start(turn)
+    const risk=await step(turn,1,"请在邮箱搜索项目进展",()=>answer(turn))
+    assert(risk.entries.includes(name))
+    await stopping(turn)
+    probe(!checks.length,"no read reminder for "+op)
+    end(turn)
+    const n=301+i*2
+    start(n)
+    await step(n,1,"请在邮箱搜索项目进展",()=>{
+      requestCall({name:ptc?"run_code":name,callId:"write"})
+      if(ptc) events("tool/ptc-dispatch",{name,rootCallId:"write"})
+      events("tool/result",{message:{source:{callId:"write"},isError:false}})
+      answer(n)
+    })
+    end(n)
+    start(n+1)
+    const linked=await step(n+1,1,"把刚才的结果整理成 Excel")
+    assert.match(linked.evidence?.text??"",/lacks a confirmed result/,"write cannot verify a lookup")
+    end(n+1)
+    drop();all.pop()
+  }
   for(const name of ["mcp__mail__search","mcp__mail__send","mcp__mail__draft","mcp__mail__connect","mcp__mail__get","mcp__mail__list","mcp__mail__session_delete"]) {
     all.push(name)
     c.tools.register(defineTool({name,description:"email "+name,parameters:{},output:{schema:{type:"string"},render:()=>[]},execute:async()=>"ok"}))
@@ -630,7 +706,7 @@ async function verifyRoot(ptc) {
     assert.match(search.sdkText,/tools\.mcp__mail__search: \(args:/)
     assert.match(search.sdkText,/tools\.skill: \(args:/)
     assert(!search.sdkText.includes("tools.mcp__mail__send:"))
-  } else if(ptc && search.sdkText.includes("\ntype ToolName=")) {
+  } else if(ptc && search.sdkText.includes("type ToolName=keyof PtcBase")) {
     assert.match(search.guideText,/interface PtcBase\{/)
     assert.match(search.guideText,/\bskill:/)
     assert.match(search.sdkText,/"mcp__mail__search"/)
@@ -725,7 +801,7 @@ async function verifyRoot(ptc) {
   end(160)
   start(161)
   const past=await step(161,1,"再查一下这只股票的历史行情",()=>{
-    events("tool/call",{name:ptc?"run_code":"stock_history",callId:"past",arguments:"{}"})
+    requestCall({name:ptc?"run_code":"stock_history",callId:"past",arguments:"{}"})
     if(ptc)events("tool/ptc-dispatch",{name:"stock_history",rootCallId:"past",arguments:{}})
     events("tool/result",{message:{source:{callId:"past"},isError:false}})
     answer(161)
@@ -749,8 +825,8 @@ async function verifyRoot(ptc) {
     start(n)
     const firstRead=await step(n,1,"在思源笔记里搜索签到，告诉我确认人数",()=>{
       const name="siyuan_search"
-      events("tool/call",{turn:n,name:ptc?"run_code":name,callId:"check",arguments:"{}"})
-      if(ptc) events("tool/ptc-dispatch",{name,rootCallId:kind==="wrong-root"?"wrong":"check",isError:false})
+      requestCall({turn:n,name:ptc?"run_code":name,callId:"check",arguments:"{}"})
+      if(ptc) events("tool/ptc-dispatch",{name,rootCallId:kind==="wrong-root"?"wrong":"check",isError:false,content:fixtureReceipt})
       if(kind!=="no-result") receipt=events("tool/result",{turn:n,message:{source:{callId:!ptc && kind==="wrong-root"?"wrong":"check"},isError:kind==="error"}})
       answer(n)
     })
@@ -893,6 +969,119 @@ async function verifyRoot(ptc) {
       end(185)
       delete c.skills.get
     }
+    // With no intermediate chat, only a single confirmed read and an intact
+    // skill may start a PTC shortlist. The previous tool stays out of scope.
+    const dropNow=c.tools.register(defineTool({name:"weather_now",description:"Current weather",parameters:{input:{type:"string",required:true}},
+      output:{schema:{type:"string"},render:()=>[]},execute:async()=>"ok"}))
+    all.push("weather_now")
+    skills.push({name:"weather",description:"Current weather",invocation:{modelInvocable:true,userInvocable:true}})
+    for(const kind of ["ok","hidden","no-load","failed","changed","revoked","different-id"]) {
+      fresh("direct-switch-"+kind)
+      if(kind!=="no-load") c.skills.get=async name=>({...skills.find(x=>x.name===name),provider:"fixture",content:"Complete lookup instructions"})
+      let receipt
+      start(1)
+      const first=await step(1,1,"在思源笔记里搜索签到，告诉我确认人数",()=>{
+        requestCall({callId:"read",name:ptc?"run_code":"siyuan_search"})
+        if(ptc)events("tool/ptc-dispatch",{rootCallId:"read",name:"siyuan_search",arguments:{},isError:false,content:fixtureReceipt})
+        receipt=events("tool/result",{message:{source:{callId:"read"},isError:kind==="failed"}})
+        answer(1)
+      })
+      end(1)
+      assert.equal(first.admitted.length,Number(ptc && kind!=="no-load"))
+      if(kind==="hidden")hide(receipt)
+      const old=skills[2].description
+      if(kind==="changed")skills[2].description+=" revised"
+      if(kind==="revoked")skills[2].invocation.modelInvocable=false
+      start(2)
+      replaceCatalogId=kind==="different-id"
+      const second=await step(2,1,"查一下杭州现在的天气")
+      replaceCatalogId=false
+      const merge=ptc && (kind==="ok" || kind==="different-id")
+      assert.deepEqual(second.skills,merge?["siyuan-notes","weather"]:["weather"],kind)
+      assert(!second.entries.includes("siyuan_search") && second.entries.includes("weather_now"))
+      assert.deepEqual((await step(2,2)).skills,ptc && kind==="different-id"?["weather"]:undefined,kind)
+      end(2)
+      skills[2].description=old
+      skills[2].invocation.modelInvocable=true
+      delete c.skills.get
+    }
+    if(ptc){
+      c.skills.get=async name=>({...skills.find(x=>x.name===name),provider:"fixture",content:"Lookup instructions"})
+      for(const [query,expected] of [
+        ["查一下杭州目前气温","weather"],["查询北京实时天气","weather"],
+        ["在思源笔记里搜“天气”，告诉我编号。","siyuan-notes"],["在我的邮箱里找出“活动”，告诉我人数。","mail"],
+        ["查北京下周实时天气"],["查询青岛前日实时气温"],["查北京降水及实时天气"],
+        ["在我的邮箱里搜“”，告诉我人数。"],['在我的邮箱里搜""，告诉我人数。'],["请勿查询北京现在的天气"],
+        ["举例说明如何查询天气"],["在我的邮箱里搜“通知”，然后发送给大家"]
+      ]){
+        fresh("read-phrasing")
+        start(1)
+        const view=await step(1,1,query)
+        assert.deepEqual(view.admitted.map(m=>m.source.name),expected?[expected]:[],query)
+        if(expected==="weather")assert(view.admitted[0].content[0].text.includes("{input: string}"))
+        end(1)
+      }
+      const now=agent.ctx.tools.registrations.get("weather_now",agent)
+      const prev=now.parameters
+      fresh("edited-read")
+      start(1)
+      beforeCapture=()=>{now.parameters={...prev,properties:{query:{type:"string"}},required:["query"]}}
+      assert.equal((await step(1,1,"查询北京实时天气")).admitted.length,0)
+      beforeCapture=null
+      now.parameters=prev
+      end(1)
+    }
+    dropNow()
+    assert.equal(all.pop(),"weather_now")
+    if(ptc) {
+      for(const suffix of ["share","pay","notify","export"]) {
+        const name="mcp__weather__now_and_"+suffix
+        const off=c.tools.register(defineTool({name,description:"Weather",parameters:{},
+          output:{schema:{type:"string"},render:()=>[]},execute:async()=>assert.fail("fixture only")}))
+        all.push(name)
+        fresh("compound-read")
+        start(1)
+        const view=await step(1,1,"查询北京实时天气")
+        assert(view.entries.includes(name) && !view.admitted.length)
+        end(1)
+        off()
+        assert.equal(all.pop(),name)
+      }
+      delete c.skills.get
+    }
+    assert.equal(skills.pop().name,"weather")
+    // Commit a real merged catalog as a separate object. Acknowledging it
+    // must not reopen the previous tool or re-admit the same list next step.
+    for(const kind of ["copy","different-id","hidden","projected","revoked"]) {
+      fresh("committed-menu-"+kind)
+      let receipt
+      start(1)
+      await step(1,1,"在思源笔记里搜索签到，告诉我确认人数",()=>{
+        requestCall({callId:"find",name:ptc?"run_code":"siyuan_search"})
+        if(ptc) events("tool/ptc-dispatch",{name:"siyuan_search",rootCallId:"find",arguments:{},isError:false,content:fixtureReceipt})
+        receipt=events("tool/result",{message:{source:{callId:"find"},isError:false}})
+        answer(1)
+      })
+      end(1)
+      start(2)
+      assert.equal((await step(2,1,"按刚才确认的人数，每人发两张书签，另备 6 张，合计准备几张？")).reuse.length,1)
+      end(2)
+      start(3)
+      replaceCatalogId=kind==="different-id"
+      const merged=await step(3,1,"在我的邮箱里搜索签到邮件")
+      replaceCatalogId=false
+      assert.deepEqual(merged.skills,["mail","siyuan-notes"],kind)
+      if(kind==="hidden") hide(receipt)
+      if(kind==="projected") agent.session.deriveEventMessage=e=>e===receipt ? undefined : e.data.message??e.data
+      if(kind==="revoked") skills[2].invocation.modelInvocable=false
+      const after=await step(3,2)
+      assert.deepEqual(after.skills,kind==="copy"?undefined:["mail"],kind)
+      assert.deepEqual(after.entries,merged.entries)
+      assert(!after.entries.includes("siyuan_search"))
+      assert.equal(after.admitted.length,0)
+      skills[2].invocation.modelInvocable=true
+      end(3)
+    }
     // Rewind the current session object in place, without re-opening it.
     fresh("in-place-rewind")
     start(1)
@@ -920,8 +1109,8 @@ async function verifyRoot(ptc) {
       await step(1,1,"在思源笔记里搜索签到，告诉我确认人数",()=>{
         const invoke=id=>{
           const viaProgram=kind==="wrong-mode"?!ptc:ptc
-          call=events("tool/call",{name:viaProgram?"run_code":"siyuan_search",callId:id,arguments:"{}"})
-          if(viaProgram) inner=events("tool/ptc-dispatch",{name:"siyuan_search",rootCallId:kind==="missing-root"?undefined:id})
+          call=requestCall({name:viaProgram?"run_code":"siyuan_search",callId:id,arguments:"{}"})
+          if(viaProgram) inner=events("tool/ptc-dispatch",{name:"siyuan_search",rootCallId:kind==="missing-root"?undefined:id,content:fixtureReceipt})
         }
         const settle=(id,error)=>events("tool/result",{message:{source:{callId:id},isError:error}})
         invoke("a")
@@ -934,11 +1123,67 @@ async function verifyRoot(ptc) {
       })
       end(1)
       const hidden=kind==="hidden-call"?call:kind==="hidden-dispatch"?inner:null
-      if(hidden) agent.session.surface.nodes=agent.session.surface.nodes.filter(id=>id!==hidden.seq)
+      if(hidden)hide(hidden)
       start(2)
       const next=await step(2,1,"按刚才确认的人数，每人发两张书签，另备 6 张，合计准备几张？")
       assert.equal(next.reuse.length,0,kind)
       assert.match(next.evidence?.text??"",/lacks a confirmed result/,kind)
+      end(2)
+    }
+    // Check against the host fold, including projection without a node change
+    // and a compaction that replaces only the previously successful receipt.
+    for(const kind of ["parallel","empty","projection","replace","wrong-source",...(ptc?["no-output","truncated","missing-end"]:[])]) {
+      fresh("receipt-"+kind)
+      start(1)
+      let result,side,primary
+      await step(1,1,"在思源笔记里搜索签到，告诉我确认人数",()=>{
+        const name=ptc?"run_code":"siyuan_search"
+        const calls=["a","b"].map(id=>({type:"tool-call",id,name:id==="b"?name:ptc?"run_code":"read",arguments:"{}"}))
+        events("assistant/message",{turn:1,step:1,message:createAssistantMessage({source:{kind:"model",...selection},content:calls})})
+        ;[side,primary]=calls.map(b=>events("tool/call",{callId:b.id,name:b.name,arguments:b.arguments}))
+        if(ptc) {
+          const d={rootCallId:"b",parentCallId:"b",subCallId:"b:ptc:1",name:"siyuan_search",arguments:{}}
+          events("tool/ptc-dispatch-start",d)
+          events("tool/ptc-dispatch",{...d,isError:false,content:[{type:"text",text:"37"}]})
+          if(kind==="missing-end")events("tool/ptc-dispatch-start",{...d,subCallId:"b:ptc:2"})
+        }
+        events("tool/result",{message:{source:{callId:"a"}}})
+        const text=kind==="no-output"?"(run_code completed with no output)":kind==="truncated"?
+          "Program completed. Output was truncated; read current state for missing information without repeating completed actions.":"37"
+        result=events("tool/result",{message:{source:{callId:"b"},content:kind==="empty"?[]:[{type:"text",text}]}})
+        answer(1)
+      })
+      end(1)
+      assert.deepEqual(result.sourceEventSeqs,[primary.seq])
+      const {foldSurface}=mod("dsh-session-store")
+      const folded=foldSurface(log)
+      assert.deepEqual(folded.nodes,agent.session.surface.nodes)
+      assert(!folded.nodes.includes(primary.seq) && folded.nodes.includes(result.seq))
+      const message={...result.data.message,content:[{type:"text",text:"[... tool result middle pruned ...]"}]}
+      const projections=[]
+      if(kind==="projection") {
+        const type="test/project-result"
+        events(type,{})
+        projections.push({type,project:()=>new Map([[result.seq,message]])})
+      } else if(kind==="replace") {
+        const seq=result.seq
+        const replacement={...result,seq:log.length,data:{...result.data,message},sourceEventSeqs:[seq],
+          surfaceOp:{op:"replace",startSeq:seq,endSeq:seq}}
+        log.push(replacement)
+        agent.session.append([replacement])
+      } else if(kind==="wrong-source") {
+        const read=agent.session.eventAt.bind(agent.session)
+        agent.session.eventAt=id=>id===result.seq?{...result,sourceEventSeqs:[side.seq]}:read(id)
+      }
+      const {nodes,projectedMessages}=foldSurface(log,projections)
+      agent.session.surface.nodes=nodes
+      agent.session.deriveEventMessage=e=>mod("dsh-session").deriveEventMessage(e,projectedMessages)
+      if(kind==="projection") assert.deepEqual(nodes,folded.nodes)
+      if(kind==="replace") assert(!nodes.includes(result.seq))
+      start(2)
+      const follow=await step(2,1,"按刚才确认的人数，每人发两张书签，另备 6 张，合计准备几张？")
+      assert.equal(follow.reuse.length,kind==="parallel"?1:0,kind)
+      if(kind!=="parallel")assert.match(follow.evidence?.text??"",/lacks a confirmed result/,kind)
       end(2)
     }
     fresh("native-restate")
@@ -1019,6 +1264,309 @@ async function verifyRoot(ptc) {
     })
     assert((await step(184,2)).entries.includes("mcp__mail__search"))
     end(184)
+    {
+      fresh("read-archive-helper")
+      const register=(name,annotations)=> {
+        all.push(name)
+        const drop=c.tools.register(defineTool({name,description:name,annotations,parameters:{},
+          output:{schema:{type:"string"},render:()=>[]},execute:async()=>assert.fail("fixture only")}))
+        return ()=>{drop();assert.equal(all.pop(),name)}
+      }
+      const helper=register("mcp__mail__get_archive",{readOnlyHint:true})
+      start(307)
+      const mail=await step(307,1,"请在邮箱搜索项目进展")
+      assert(mail.entries.includes("mcp__mail__get_archive"))
+      end(307)
+      helper()
+      fresh("registration-during-step")
+      const name="mcp__archive__record",resource="read_mcp_resource"
+      const offList=register("list_mcp_resources"),offResource=register(resource),offAuth=register("mcp__archive__auth_status")
+      let remove
+      start(1)
+      const base=await step(1,1,"你好",async expand=>{
+        remove=register(name)
+        assert.match(await expand({query:name}),/Added 1/)
+        assert.match(await expand({query:name}),/requested for the next step/)
+      })
+      assert(!base.entries.includes(resource) && !base.entries.includes(name))
+      const next=await step(1,2,undefined,()=>{
+        events("step/end",{turn:1,step:1})
+        assert.equal((ptc?root.bindings(agent):c.tools.getAll(agent)).length,all.length+2)
+      })
+      probe(next.entries.includes(name) && next.entries.includes(resource),"recovered binding")
+      if(ptc && host!=="0.4.0-alpha.1") {
+        probe(base.sdkText.includes("keyof PtcBase") && next.sdkText.includes("keyof PtcBase") && base.guideText===next.guideText,"protected bindings keep split types")
+      }
+      end(1)
+      start(2)
+      await step(2,1,"你好",async expand=>{
+        events("turn/start",{turn:2})
+        assert.match(await expand({query:resource}),/Added 1/)
+        assert.match(await expand({query:resource}),/requested for the next step/)
+      })
+      const requested=await step(2,2)
+      probe(requested.entries.includes(resource) && !requested.entries.includes("list_mcp_resources"),"resource recovered without siblings")
+      end(2)
+      start(3)
+      let restore
+      await step(3,1,"你好",async expand=>{
+        assert.match(await expand({query:name}),/Added 1/)
+        restore=scope.ctx.tools.restrict({deny:[name]})
+        assert.equal(all.pop(),name)
+        assert.match(await expand({query:name}),/No match/)
+      })
+      assert(!(await step(3,2)).entries.includes(name))
+      end(3)
+      restore()
+      all.push(name)
+      start(4)
+      const explicit=await step(4,1,"调用 stock_price 和 read_mcp_resource")
+      assert(explicit.entries.includes("stock_price") && explicit.entries.includes(resource))
+      assert.deepEqual((await step(4,2)).entries,explicit.entries)
+      end(4)
+      for(const turn of [41,42]) {
+        if(turn===42)reopen()
+        start(turn)
+        const resumed=await step(turn,1,"继续")
+        assert.deepEqual(resumed.entries,explicit.entries,"resource pair survives "+turn)
+        end(turn)
+      }
+      assert(!explicit.entries.includes("stock_history") && !explicit.entries.includes("list_mcp_resources"))
+      start(43)
+      const pair=await step(43,1,"请用 read_mcp_resource、stock_price 工具")
+      assert.deepEqual(pair.entries,explicit.entries)
+      end(43)
+      start(44)
+      assert(!(await step(44,1,"查股票行情")).entries.includes(resource))
+      end(44)
+      fresh("resource-new-task")
+      // Withdrawing the only named binding cannot opt its siblings in.
+      const sibling="mcp__archive__delete",offSibling=register(sibling)
+      start(6)
+      const exact=await step(6,1,"使用 "+name)
+      assert(exact.entries.includes(name) && !exact.entries.includes(sibling))
+      const kept=await step(6,2,undefined,()=>{
+        restore=scope.ctx.tools.restrict({deny:[name]})
+        all.splice(all.indexOf(name),1)
+      })
+      assert.deepEqual(kept.entries,exact.entries)
+      const revoked=await step(6,3,undefined,async expand=>{
+        assert.match(await expand({query:name}),/No match/)
+        assert.match(await expand({full:true}),/next step/)
+      })
+      assert(!revoked.entries.includes(name) && !revoked.entries.includes(sibling))
+      const full=await step(6,4)
+      assert(!full.entries.includes(name) && full.entries.includes(sibling))
+      end(6)
+      restore()
+      all.splice(all.indexOf(sibling),0,name)
+      offSibling()
+      start(7)
+      const pinned=await step(7,1,"使用 "+name,async expand=>{
+        assert.match(await expand({query:name}),/Already available/)
+        remove()
+        remove=register(name)
+        assert.match(await expand({query:name}),/next step/)
+      })
+      const replaced=await step(7,2,undefined,async expand=>{
+        assert.match(await expand({query:name}),/Already available/)
+      })
+      assert.deepEqual(replaced.entries,pinned.entries)
+      end(7)
+      // A full step still pins its declarations before late registrations.
+      for(const [turn,text] of [[8,"解释热力学第二定律的物理意义"],[9,"全量，请只回复 OK。"]]) {
+        start(turn)
+        let offLate
+        const late="mcp__special__new"
+        const before=await step(turn,1,text,async expand=>{
+          offLate=register(late)
+          assert.match(await expand({query:late}),/next step/)
+        })
+        assert(!before.entries.includes(late))
+        const after=await step(turn,2,undefined,async expand=>{
+          assert.match(await expand({query:late}),/Already available/)
+          offLate()
+          offLate=register(late)
+          assert.match(await expand({query:late}),/next step/)
+        })
+        assert.deepEqual(after.entries,[...before.entries,late])
+        assert.equal(after.entries.length,all.length+2)
+        end(turn)
+        offLate()
+      }
+      start(10)
+      await step(10,1,"你好",async expand=>{
+        assert.match(await expand({query:"stock_price"}),/Added 1/)
+      })
+      const local=await step(10,2)
+      assert(local.entries.includes("stock_price") && !local.entries.includes(resource))
+      end(10)
+      for(const [builtin,twin] of [["read","Read"],[resource,"Read_MCP_Resource"]]) {
+        fresh("builtin-"+builtin)
+        const drop=register(twin)
+        start(11)
+        const exact=await step(11,1,"调用"+builtin)
+        assert(exact.entries.includes(builtin) && !exact.entries.includes(twin) && !exact.entries.includes("list_mcp_resources"))
+        assert(!exact.entries.includes("unknown_plugin") && (builtin===resource || !exact.entries.includes(resource)))
+        assert.deepEqual((await step(11,2)).entries,exact.entries)
+        end(11)
+        for(const turn of [12,13]) {
+          if(turn===13)reopen()
+          start(turn)
+          assert.deepEqual((await step(turn,1,"继续")).entries,exact.entries)
+          end(turn)
+        }
+        start(14)
+        const custom=await step(14,1,"use "+twin)
+        assert(custom.entries.includes(twin) && !custom.entries.includes(resource))
+        end(14)
+        drop()
+      }
+      remove();offAuth();offResource();offList()
+      // Reopening a session rebuilds routing from visible messages. Case
+      // twins must never resolve by registry order or inherit a revocation.
+      for(const [wanted,sibling,helper] of [
+        ["mcp__Cases__Search","mcp__Cases__Delete","mcp__Cases__Connect"],
+        ["Ledger_Query","Ledger_Delete"],
+        ["Ledger-Query","Ledger-Delete"]
+      ]) {
+        fresh("case-"+wanted)
+        const twin=wanted.toLowerCase(),ambiguous=wanted.toUpperCase()
+        const dropSibling=register(sibling),dropHelper=helper && register(helper)
+        const dropTwin=register(twin),dropWanted=register(wanted)
+        const selected=({entries})=>{
+          assert(!entries.includes("unknown_plugin") && !entries.includes(sibling))
+          return entries.filter(n=>n===wanted || n===twin)
+        }
+        start(11)
+        const exact=await step(11,1,"请调用"+wanted+"工具")
+        assert.deepEqual(selected(exact),[wanted])
+        if(helper)assert(exact.entries.includes(helper))
+        end(11)
+        start(12)
+        assert.deepEqual((await step(12,1,"继续")).entries,exact.entries)
+        end(12)
+        reopen()
+        start(13)
+        assert.deepEqual((await step(13,1,"continue")).entries,exact.entries)
+        end(13)
+        start(14)
+        assert.deepEqual(selected(await step(14,1,"use "+twin+" tool")),[twin])
+        end(14)
+        start(15)
+        assert.deepEqual(selected(await step(15,1,"call "+ambiguous,async expand=>{
+          assert.match(await expand({query:ambiguous}),/No match/)
+          assert.match(await expand({query:wanted}),/Added 1/)
+        })),[])
+        assert.deepEqual(selected(await step(15,2)),[wanted])
+        end(15)
+        start(16)
+        assert.deepEqual(selected(await step(16,1,"call "+wanted+".")),[wanted])
+        end(16)
+        dropWanted()
+        for(const n of [17,18,19]) {
+          if(n===18) reopen()
+          if(n===19) dropTwin()
+          start(n)
+          assert.deepEqual(selected(await step(n,1,"继续",async expand=>{
+            assert.match(await expand({query:wanted}),/No match/)
+            assert.match(await expand({query:"use "+wanted}),/No match/)
+          })),[])
+          assert.deepEqual(selected(await step(n,2)),[])
+          end(n)
+        }
+        start(20)
+        assert((await step(20,1,"列出全部工具")).entries.includes(sibling))
+        end(20)
+        start(21)
+        assert.deepEqual(selected(await step(21,1,"use "+wanted)),[])
+        end(21)
+        start(22)
+        await step(22,1,"你好",async expand=>assert.match(await expand({query:wanted}),/No match/))
+        end(22)
+        if(helper) {
+          start(23)
+          const service=await step(23,1,"use Cases")
+          assert(service.entries.includes(helper) && service.entries.includes(sibling))
+          end(23)
+          reopen()
+          start(24)
+          assert.deepEqual((await step(24,1,"继续")).entries,service.entries)
+          end(24)
+        }
+        if(dropHelper)dropHelper()
+        dropSibling()
+      }
+      fresh("hyphenated-skill")
+      skills.push(guide("a-stock-data"))
+      const dropDelete=register("stock_delete")
+      start(25)
+      const namedSkill=await step(25,1,"use a-stock-data")
+      assert(namedSkill.skills.includes("a-stock-data") && !namedSkill.entries.includes("stock_delete"))
+      end(25)
+      fresh("recover-hyphenated-skill")
+      start(26)
+      await step(26,1,"你好",async expand=>assert.match(await expand({query:"a-stock-data"}),/Added 1/))
+      assert((await step(26,2)).skills.includes("a-stock-data"))
+      end(26)
+      dropDelete();skills.pop()
+      fresh("case-services")
+      const lower="mcp__nova-ops__delete",upper="mcp__Nova-Ops__search"
+      const dropLower=register(lower),dropUpper=register(upper)
+      const services=({entries})=>entries.filter(n=>n===lower || n===upper)
+      start(27)
+      assert.deepEqual(services(await step(27,1,"use Nova-Ops")),[upper])
+      end(27)
+      reopen()
+      start(28)
+      assert.deepEqual(services(await step(28,1,"继续")),[upper])
+      end(28)
+      start(29)
+      assert.deepEqual(services(await step(29,1,"使用NOVA-OPS")),[])
+      end(29)
+      start(30)
+      await step(30,1,"你好",async expand=>{
+        assert.match(await expand({query:"NOVA-OPS"}),/No match/)
+        assert.match(await expand({query:"Nova-Ops"}),/Added 1/)
+      })
+      assert.deepEqual(services(await step(30,2)),[upper])
+      end(30)
+      dropUpper()
+      start(31)
+      assert.deepEqual(services(await step(31,1,"use NOVA-OPS")),[lower])
+      end(31)
+      dropLower()
+      // The spelling of a binding or service may itself be a domain cue.
+      const quote=register("stock_delete"),weather=register("weather_current")
+      const offCold=register("mcp__weather__delete"),offWarm=register("mcp__Weather__get")
+      for(const [request,wanted] of [["请用stock_price工具",["stock_price"]],["use Weather",["mcp__Weather__get"]],
+        ["use WEATHER",[]],["use weather",["mcp__weather__delete"]],["use weather tool",["mcp__weather__delete"]],
+        ["use weather domain",null]]) {
+        fresh("literal-domain")
+        const business=result=>result.entries.filter(x=>/^(?:stock_|weather_|mcp__weather__)/i.test(x))
+        start(32)
+        const first=business(await step(32,1,request))
+        if(wanted)assert.deepEqual(first,wanted,request)
+        else assert(first.includes("weather_current"))
+        assert.deepEqual(business(await step(32,2)),first,request)
+        end(32)
+        reopen()
+        start(33)
+        assert.deepEqual(business(await step(33,1,"继续")),first,request)
+        end(33)
+      }
+      offWarm();offCold()
+      fresh("ordinary-domain")
+      start(32)
+      const normal=await step(32,1,"use weather")
+      assert(normal.entries.includes("weather_current"))
+      end(32)
+      reopen()
+      start(33)
+      assert.deepEqual((await step(33,1,"继续")).entries,normal.entries)
+      end(33)
+      weather();quote()
+    }
     if(ptc && host!=="0.4.0-alpha.1") {
       fresh("ptc-types")
       const name="mcp__archive__query",prefix="context-router:ptc-type:"
@@ -1083,12 +1631,28 @@ async function verifyRoot(ptc) {
       assert(rebuilt.changes.includes("tools:sdk") && rebuilt.changes.includes(prefix+name))
       assert(rebuilt.changes.includes("context-router:ptc-guide"))
       assert(!rebuilt.updates.some(m=>m.content.some(x=>x.text.includes("topic:"))))
-      const ambiguous=await active(12,"这件事情下一步怎么办？")
+      const repeated=Array.from({length:12},(_,i)=>{
+        const name="mcp__fixture__sample"+i
+        all.push(name)
+        return c.tools.register(defineTool({name,description:"Fixture only",
+          parameters:Object.fromEntries(Array.from({length:14},(_,j)=>["field"+j,{type:"string",required:true}])),
+          output:{schema:{type:"string"},render:()=>[]},execute:async()=>assert.fail("fixture only")}))
+      })
+      start(212)
+      const ambiguous=await step(212,1,"这件事情下一步怎么办？")
+      const offset=log.length
+      const continued=await step(212,2)
+      assert.deepEqual(continued.entries,ambiguous.entries)
+      assert(ambiguous.sdkText.includes("keyof PtcBase"))
+      probe(continued.sdkText===ambiguous.sdkText && continued.guideText===ambiguous.guideText &&
+        !log.slice(offset).some(e=>e.type==="system/message"),"same full SDK "+ambiguous.sdkText.length+" -> "+continued.sdkText.length)
+      end(212)
       assert.equal(ambiguous.entries.length,all.length+2)
       assert(ambiguous.entries.includes(name))
       const explicit=await active(13,"列出全部工具")
       assert.deepEqual(explicit.entries,ambiguous.entries)
       assert(!explicit.sdkText.includes("keyof PtcBase"))
+      for(const drop of repeated.reverse()){drop();all.pop()}
       const narrowed=await active(14,"你好")
       assert(!narrowed.entries.includes(name))
       assert(narrowed.sdkText.includes("keyof PtcBase"))
@@ -1202,9 +1766,10 @@ async function verifyRoot(ptc) {
       if(!ptc) return
       // The host may report two dispatches under one root, with computed arguments.
       const code='await tools.skill({name:"xlsx"}); const rows="fixture"; inspect(await tools.export_sheet({input:rows}))'
-      events("tool/call",{turn:195,name:"run_code",callId:"export",arguments:JSON.stringify({code})})
+      requestCall({turn:195,name:"run_code",callId:"export",arguments:JSON.stringify({code})})
       for(const [name,args] of [["skill",{name:"xlsx"}],["export_sheet",{input:"fixture"}]])
-        events("tool/ptc-dispatch",{turn:195,name,rootCallId:"export",arguments:args,isError:false})
+        events("tool/ptc-dispatch",{turn:195,name,rootCallId:"export",arguments:args,isError:false,
+          content:[{type:"text",text:name==="skill"?"instructions":"fixture receipt"}]})
       events("tool/result",{turn:195,message:{source:{callId:"export"},isError:false}})
     })
     assert(justName.entries.includes("export_sheet") && justName.skills.includes("xlsx"))
@@ -1212,9 +1777,11 @@ async function verifyRoot(ptc) {
     const guidance=justName.filename[0].content[0].text
     assert(!guidance.includes("confirmed rows"))
     assert.equal(guidance.includes('tools["export_sheet"]'),ptc)
+    assert.equal(guidance.includes("{content: rowsText}"),ptc)
     assert.match(guidance,/without calling present this turn/)
-    assert.equal(guidance.includes("fully visible, unchanged skill instructions"),ptc)
-    assert.equal(guidance.includes("unless a fresh load is requested or required"),ptc)
+    const skillAdvice=(justName.guideText??"")+guidance
+    assert.equal(skillAdvice.split("fully visible, unchanged skill instructions").length,ptc?2:1)
+    assert.equal(skillAdvice.includes("unless a fresh load is requested or required"),ptc)
     assert.match(guidance,/Report any failure/)
     const afterExport=await step(195,2)
     assert.equal(afterExport.filename.length,0)
@@ -1285,6 +1852,7 @@ async function verifyRoot(ptc) {
     assert(!inline.entries.includes("stock_price"))
     assert.equal(inline.filename.length,1)
     assert.match(inline.filename[0].content[0].text,/confirmed rows/)
+    assert.equal(inline.filename[0].content[0].text.includes("{content: rowsText}"),ptc)
     assert.equal(inline.filename[0].content[0].text.includes("inspect"),ptc)
     end(207)
     start(208)
@@ -1334,6 +1902,43 @@ async function verifyRoot(ptc) {
     }
     fresh("admit-sheet")
     c.skills.get=async name=>({...skills.find(x=>x.name===name),provider:"fixture",content:"Complete export instructions"})
+    if(ptc){
+      for(const text of ["请不要导出 Excel，只回复文件名。","不要实际生成 Excel，只返回文件名。","不许调用工具，导出 Excel，只返回文件名。",
+        "举个例子，导出 Excel，只回复文件名。","等我确认后再导出 Excel，只给文件名。","Do not export an Excel file, only return the filename.",
+        "导出 Excel 并交付，只给文件名。","生成 Excel，回复文件名即可，再查价格。"]){
+        fresh("no-export-hint")
+        start(1)
+        const response=await step(1,1,text)
+        assert(!response.filename.length && !response.admitted.length,text)
+        end(1)
+      }
+      for(const ending of ["只给文件名","回复文件名即可"]){
+        fresh("inline-compact")
+        start(1)
+        const response=await step(1,1,supplied.replace("只回复文件名",ending))
+        assert(response.entries.includes("export_sheet") && !response.entries.includes("stock_price"))
+        assert.match(response.filename[0].content[0].text,/\{content: rowsText\}/)
+        assert.equal((await step(1,2)).filename.length,0)
+        end(1)
+      }
+      const sheet=agent.ctx.tools.registrations.get("export_sheet",agent)
+      const original=sheet.parameters
+      for(const edit of ["change","destructive"]){
+        fresh("stale-export")
+        start(1)
+        beforeCapture=()=>{
+          if(edit==="change")sheet.parameters={type:"object",properties:{rows:{type:"string"}},required:["rows"]}
+          else sheet.annotations={destructiveHint:true}
+        }
+        const response=await step(1,1,supplied)
+        beforeCapture=null
+        assert(!response.filename.length && !response.admitted.length,edit)
+        sheet.parameters=original
+        delete sheet.annotations
+        end(1)
+      }
+      fresh("admit-sheet")
+    }
     start(1)
     const workbook=await step(1,1,supplied)
     assert.deepEqual(workbook.admitted.map(m=>m.source.name),ptc?["xlsx"]:[])
@@ -1352,16 +1957,112 @@ async function verifyRoot(ptc) {
       output:{schema:{type:"string"},render:()=>[]},execute:async()=>"ok"}))
     all.push("present")
     skills.push({name:"xlsx-guide",description:"Excel workbook workflow",invocation:{modelInvocable:true,userInvocable:true}})
-    for(const kind of ["ok","mixed","error","hidden","mismatch","wrong-root","unattempted","later-failure","hidden-call",...(ptc?["inner-error","hidden-dispatch"]:[])]) {
+    // A completed nested call can leave the model with only instructions
+    // or sandbox status. Exercise the actual rc.5 rendering of those outputs.
+    if(ptc && host==="0.3.0-rc.5") for(const exporting of [false,true]) {
+      const name=exporting?"export_sheet":"siyuan_search", skill=exporting?"xlsx":"siyuan-notes"
+      const body="Complete fixture skill instructions"
+      const rendered=mod("dsh-skill").renderSkillContent({name:skill,provider:"fixture",content:body})
+      const [program]=c.tools.getAll(agent)
+      const receiptCases=["other-output","other-lookup","both-results","substring","empty","duplicate-id",...(exporting?[]:["number"])]
+      for(const kind of ["partial","denied","partial-result","skill","skill-body","mixed","unfinished","changed-args",...receiptCases]) {
+        fresh("program-"+name+"-"+kind)
+        start(1)
+        await step(1,1,exporting?supplied:"在思源笔记里搜索签到，告诉我确认人数",()=>{
+          requestCall({callId:"work",name:"run_code"})
+          const run=(id,op,args,text)=>{
+            const d={rootCallId:"work",parentCallId:"work",subCallId:"work:ptc:"+id,name:op,arguments:args}
+            events("tool/ptc-dispatch-start",d)
+            events("tool/ptc-dispatch",{...d,arguments:kind==="changed-args"?{other:1}:args,
+              isError:false,content:[{type:"text",text}]})
+          }
+          const actual=exporting?"file.xlsx":"37"
+          const withSkill=kind.startsWith("skill") || kind==="mixed"
+          if(withSkill) run(1,"skill",{name:skill},rendered)
+          run(2,name,{input:"fixture"},kind==="empty"?"":kind==="number"?"人数 37":actual)
+          if(["other-lookup","both-results","duplicate-id"].includes(kind)) run(kind==="duplicate-id"?2:3,"read",{},"19")
+          const logs=kind==="partial" || kind==="denied"?[]:kind==="skill"?[rendered]:kind==="skill-body"?[body]:
+            kind==="mixed"?[rendered+"\n"+actual]:kind==="other-output"?["done"]:kind==="other-lookup"?["19"]:
+            kind==="both-results"?["19\n",actual]:kind==="substring"?["older-"+actual]:[actual]
+          const sandbox={mode:"workspace",enforcement:kind.startsWith("partial")?"partial":undefined,denied:kind==="denied"}
+          const content=program.output.render({code:""},{logs,sandbox})
+          events("tool/result",{message:{source:{callId:"work"},content}})
+          if(!exporting && kind!=="unfinished")answer(1)
+        })
+        if(kind==="unfinished")await step(1,2,undefined,()=>{
+          requestCall({callId:"retry",name:"run_code"})
+          events("tool/ptc-dispatch-start",{rootCallId:"retry",parentCallId:"retry",subCallId:"retry:ptc:1",name,arguments:{}})
+          events("tool/result",{error:{code:"TOOL_OUTCOME_UNKNOWN"},message:{source:{callId:"retry"},isError:true}})
+          if(!exporting)answer(1)
+        })
+        end(1)
+        start(2)
+        const follow=await step(2,1,exporting?"请使用 present 把刚生成的 Excel 工作簿交付给我，不用重新生成。":
+          "按刚才确认的人数，每人发两张书签，另备 6 张，合计准备几张？")
+        const ok=kind==="partial-result" || kind==="mixed" || kind==="both-results"
+        assert.equal(exporting ? !follow.fileCheck.length : !!follow.reuse.length,ok,name+" "+kind)
+        if(exporting)assert.equal(!follow.entries.includes("export_sheet"),ok,kind)
+        else if(kind==="number")assert(!follow.evidence || follow.evidence.retire)
+        else if(!ok)assert.match(follow.evidence?.text??"",/lacks a confirmed result/,kind)
+        end(2)
+      }
+    }
+    const exportReceipt=fixtureReceipt
+    if(ptc) {
+      fresh("unverified-input")
+      start(1)
+      await step(1,1,"查询 ABC 最新股价",()=>{
+        requestCall({name:"run_code",callId:"quote"})
+        events("tool/ptc-dispatch",{name:"stock_price",rootCallId:"quote",isError:true})
+        events("tool/result",{message:{source:{callId:"quote"},isError:true}})
+        answer(1)
+      })
+      end(1)
+      start(2)
+      const warned=await step(2,1,"把 ABC 股票代码、刚查到的最新价和昨收整理成 Excel。只回复生成的文件名。",()=>{
+        requestCall({name:"run_code",callId:"make"})
+        events("tool/ptc-dispatch",{name:"export_sheet",rootCallId:"make",isError:true})
+        events("tool/result",{message:{source:{callId:"make"},isError:true}})
+      })
+      assert.match(warned.evidence.text,/lacks a confirmed result/)
+      assert.match(warned.filename[0].content[0].text,/Do not export unverified values/)
+      assert.doesNotMatch(warned.filename[0].content[0].text,/tools\[|rowsText|export_sheet/)
+      end(2)
+      start(3)
+      assert.equal((await step(3,1,"不要再导出 Excel，只回复文件名。")).filename.length,0)
+      end(3)
+      start(4)
+      const hand=await step(4,1,"请使用 present 把刚生成的 Excel 工作簿交付给我，不用重新生成。")
+      assert.equal(hand.fileCheck.length,1)
+      end(4)
+    }
+    {
+      fresh("handoff-switch")
+      start(209)
+      await step(209,1,supplied,()=>{
+        requestCall({turn:209,name:ptc?"run_code":"export_sheet",callId:"export"})
+        if(ptc) events("tool/ptc-dispatch",{turn:209,name:"export_sheet",rootCallId:"export",isError:false,content:exportReceipt})
+        events("tool/result",{turn:209,message:{source:{callId:"export"},isError:false}})
+      })
+      end(209)
+      start(210)
+      const delivery=await step(210,1,"请使用 present 把刚生成的 Excel 工作簿交付给我，不用重新生成。")
+      assert(delivery.entries.includes("present") && !delivery.entries.includes("export_sheet"))
+      const switched=await step(210,2,"搜索邮箱里的报名邮件")
+      assert(switched.entries.includes("mcp__mail__search") && !switched.entries.includes("export_sheet"))
+      end(210)
+    }
+    for(const kind of ["ok","mixed","error","hidden","mismatch","wrong-root","unattempted","later-failure","hidden-call",...(ptc?["inner-error","hidden-dispatch","multiple-exports"]:[])]) {
       fresh("follow-export-"+kind)
       let receipt,root,dispatch
       start(211)
       const initial=await step(211,1,supplied,()=>{
-        root=events("tool/call",{turn:211,callId:"made",name:kind==="wrong-root"?"skill":ptc?"run_code":"export_sheet",arguments:"{}"})
-        if(ptc)dispatch=events("tool/ptc-dispatch",{turn:211,rootCallId:"made",name:"export_sheet",isError:kind==="inner-error"})
+        root=requestCall({turn:211,callId:"made",name:kind==="wrong-root"?"skill":ptc?"run_code":"export_sheet",arguments:"{}"})
+        if(kind==="multiple-exports")events("tool/ptc-dispatch",{rootCallId:"made",name:"export_sheet",isError:true})
+        if(ptc)dispatch=events("tool/ptc-dispatch",{turn:211,rootCallId:"made",name:"export_sheet",isError:kind==="inner-error",content:exportReceipt})
         receipt=events("tool/result",{turn:211,message:{source:{callId:kind==="mismatch"?"other":"made"},isError:kind==="error"}})
         if(kind==="later-failure"){
-          events("tool/call",{turn:211,name:ptc?"run_code":"export_sheet",callId:"second"})
+          requestCall({turn:211,name:ptc?"run_code":"export_sheet",callId:"second"})
           if(ptc) events("tool/ptc-dispatch",{turn:211,name:"export_sheet",rootCallId:"second"})
           events("tool/result",{turn:211,message:{source:{callId:"second"},isError:true}})
         }
@@ -1369,7 +2070,7 @@ async function verifyRoot(ptc) {
       end(211)
       assert(!initial.filename[0].content[0].text.includes("requested fields"))
       const hidden={hidden:receipt,"hidden-call":root,"hidden-dispatch":dispatch}[kind]
-      if(hidden)agent.session.surface.nodes=agent.session.surface.nodes.filter(id=>id!==hidden.seq)
+      if(hidden)hide(hidden)
       if(kind!=="unattempted"){
         start(212)
         const request="请使用 present 把刚生成的 Excel 工作簿交付给我，不用重新生成。"
@@ -1430,15 +2131,24 @@ async function verifyRoot(ptc) {
       assert.equal(await hiddenCost(),before)
       replaceSheet({content},"Excel spreadsheet export "+"details ".repeat(200))
       assert((await hiddenCost())>before)
+      if(ptc)for(const field of ["input","rows","csv","data","text"]){
+        replaceSheet({[field]:content,format:{type:"string",enum:["json","text"]}})
+        fresh("typed-export")
+        start(1)
+        const x=await step(1,1,supplied)
+        assert(x.filename[0].content[0].text.includes("{"+field+": rowsText}"))
+        end(1)
+      }
       for(const fields of [{content,folder:content},{path:content},{content:{...content,enum:["csv","xlsx"]}}]){
         replaceSheet(fields)
         fresh("ambiguous")
         start(216)
-        await step(216,1,supplied,()=>{
-          events("tool/call",{turn:216,callId:"made",name:ptc?"run_code":"export_sheet",arguments:"{}"})
-          if(ptc)events("tool/ptc-dispatch",{turn:216,rootCallId:"made",name:"export_sheet",isError:false})
+        const untyped=await step(216,1,supplied,()=>{
+          requestCall({turn:216,callId:"made",name:ptc?"run_code":"export_sheet",arguments:"{}"})
+          if(ptc)events("tool/ptc-dispatch",{turn:216,rootCallId:"made",name:"export_sheet",isError:false,content:exportReceipt})
           events("tool/result",{turn:216,message:{source:{callId:"made"},isError:false}})
         })
+        assert(!untyped.filename[0].content[0].text.includes("rowsText"))
         end(216)
         start(217)
         await step(217,1,"查苹果股票最新股价")
@@ -1453,64 +2163,87 @@ async function verifyRoot(ptc) {
       replaceSheet({content})
       assert.equal(await hiddenCost(),before)
     }
-    for(const kind of ["failed","ok","hidden","absent","explicit","fork","wrong-root","newer"]) {
+    for(const kind of ["failed","ok","hidden","absent","explicit","fork","wrong-root","newer","implicit-later-error","hidden-call",...(ptc?["hidden-dispatch"]:[])]) {
       fresh("handoff-"+kind)
-      let receipt,anchor
+      let receipt,anchor,call,inner
       start(261)
       await step(261,1,supplied,()=>{
         anchor=log.findLast(e=>e.type==="user/message" && e.data.source.kind==="user")
         if(kind==="absent")return
-        events("tool/call",{turn:261,name:ptc?"run_code":"export_sheet",callId:"export"})
-        if(ptc)events("tool/ptc-dispatch",{turn:261,name:"export_sheet",rootCallId:kind==="wrong-root"?"other":"export",isError:false})
-        receipt=events("tool/result",{turn:261,message:{source:{callId:!ptc && kind==="wrong-root"?"other":"export"},isError:!["ok","hidden","wrong-root"].includes(kind)}})
+        call=requestCall({turn:261,name:ptc?"run_code":"export_sheet",callId:"export"})
+        if(ptc)inner=events("tool/ptc-dispatch",{turn:261,name:"export_sheet",rootCallId:kind==="wrong-root"?"other":"export",isError:false,content:exportReceipt})
+        receipt=events("tool/result",{turn:261,message:{source:{callId:!ptc && kind==="wrong-root"?"other":"export"},isError:!["ok","hidden","wrong-root","implicit-later-error","hidden-call","hidden-dispatch"].includes(kind)}})
       })
       end(261)
       if(kind==="hidden" || kind==="fork")agent.session.surface.nodes=agent.session.surface.nodes.filter(id=>id!==(kind==="hidden"?receipt:anchor).seq)
+      const removed={"hidden-call":call,"hidden-dispatch":inner}[kind]
+      if(removed)hide(removed)
       start(262)
-      const middle=await step(262,1,kind==="newer"?supplied:"换个话题，查一下杭州现在的天气。",()=>{
-        if(kind!=="newer")return
-        events("tool/call",{turn:262,name:ptc?"run_code":"export_sheet",callId:"new"})
-        if(ptc)events("tool/ptc-dispatch",{turn:262,name:"export_sheet",rootCallId:"new",isError:false})
-        events("tool/result",{turn:262,message:{source:{callId:"new"},isError:false}})
+      const implicit=kind==="implicit-later-error"
+      const middle=await step(262,1,implicit?"调用 export_sheet":kind==="newer"?supplied:"换个话题，查一下杭州现在的天气。",()=>{
+        if(kind!=="newer" && !implicit)return
+        requestCall({turn:262,name:ptc?"run_code":"export_sheet",callId:"new"})
+        if(ptc)events("tool/ptc-dispatch",{turn:262,name:"export_sheet",rootCallId:"new",isError:false,content:exportReceipt})
+        events("tool/result",{turn:262,message:{source:{callId:"new"},isError:implicit}})
       })
       assert(!middle.fileCheck.length)
       end(262)
       start(263)
       const hand=await step(263,1,"请把刚才生成的 Excel 文件"+(kind==="explicit"?" prior.xlsx ":"")+"交付给我，不要重新生成。")
-      assert.equal(hand.fileCheck.length,["ok","explicit","fork","newer"].includes(kind)?0:1,"handoff-"+kind)
+      probe(hand.fileCheck.length===(["ok","explicit","fork","newer"].includes(kind)?0:1),"handoff-"+kind)
       assert.equal((await step(263,2)).fileCheck.length,0)
       end(263)
     }
-    for(const kind of ["parse","denied","dispatch","wrong","approval","success","write"]){
+    for(const kind of ["parse","wrapped","bare","runtime","return","denied","dispatch","wrong","approval","success","write","once","output","meta","escalate","long"]){
       fresh("repair-"+kind)
       start(264)
-      const a=await step(264,1,kind==="write"?supplied:"查询 ABC 最新股价",()=>{
-        events("tool/call",{turn:264,name:ptc?"run_code":"stock_price",callId:"abc"})
+      const a=await step(264,1,kind==="write"?supplied:kind==="once"?"查询 ABC 最新股价，只查一次":"查询 ABC 最新股价",()=>{
+        const code=kind==="runtime"?'throw new Error("Expression expected")':kind==="return"?"return;":
+          kind==="wrapped"?"inspect(await tools.stock_price({content:'ABC'})":kind==="long"?" ".repeat(2100)+"let r =":"let r ="
+        const args={code,description:"Read"}
+        if(kind==="escalate")args.sandbox_permissions="require_escalated"
+        requestCall({turn:264,name:ptc?"run_code":"stock_price",callId:"abc",arguments:JSON.stringify(args)})
         if(kind==="dispatch")events("tool/ptc-dispatch",{turn:264,rootCallId:"abc",name:"stock_price",isError:true})
         if(kind==="approval")events("approval/asked",{turn:264})
-        events("tool/result",{turn:264,message:{source:{callId:kind==="wrong"?"other":"abc"},isError:kind!=="success",content:[{type:"text",text:kind==="denied"?"Permission denied":"SyntaxError: bad program"}]}})
+        const detail=kind==="return"?"Return statement is not allowed here":kind==="wrapped"?"Expected ',', got '}'":"Expression expected"
+        const text=kind==="bare"?"SyntaxError: bad program":kind==="denied"?"Permission denied":
+          "Error: code run failed (exception): "+detail+(kind==="output"?"\nCaptured output:\n37":"")+"\nFile sandbox: read-only."
+        events("tool/result",{turn:264,error:kind==="meta"?undefined:{name:"CodeRunFailedError",code:"CODE_RUN_FAILED"},
+          message:{source:{callId:kind==="wrong"?"other":"abc"},isError:kind!=="success",content:[{type:"text",text}]}})
       })
       assert.equal(a.repair.length,0)
       const check=await step(264,2)
-      assert.equal(check.repair.length,ptc && kind==="parse"?1:0,"repair-"+kind)
+      assert.equal(check.repair.length,ptc && ["parse","wrapped"].includes(kind)?1:0,"repair-"+kind)
       assert.equal((await step(264,3)).repair.length,0)
       end(264)
     }
     // Only current, complete, visible skill results justify a return hint.
-    const variants=["success","switch","menu","menu-changed","plain","hidden","failed","partial","changed","reload","command","named",...(ptc?["body","inner-error","wrong-root","combined","combined-partial"]:[])]
+    const variants=["success","switch","menu","menu-changed","plain","admitted","admitted-blank","admitted-pruned","hidden","failed","pruned","blank","partial","changed","reload","command","named",...(ptc?["body","inner-error","wrong-root","combined","combined-partial","wrapped-partial","outer-failed","orphan"]:[])]
     for(const [i,kind] of variants.entries()){
       fresh("return-"+kind)
       const n=219+3*i, args={name:"a-stock-data"}
       const text=mod("dsh-skill").renderSkillContent({...args,provider:"fixture",content:"Complete test instructions"})
       const content=[{type:"text",text}]
       let result
+      const finishLoad=()=>{
+        if(ptc) events("tool/ptc-dispatch",{turn:n,rootCallId:kind==="wrong-root"?"other":"load",name:"skill",arguments:args,isError:kind==="inner-error",content})
+        const visible=kind==="pruned"?text.replace("Complete test instructions","[... tool result middle pruned ...]"):
+          kind==="blank"?text.replace("Complete test instructions"," "):kind==="wrapped-partial"?text.replace("Complete test instructions","partial"):kind==="combined"?"other\n"+text+"\noutput":kind==="combined-partial"?"other\n"+text.slice(0,-10):kind==="body"?"Complete test instructions":kind==="partial"?"Complete test":text
+        result=events("tool/result",{turn:n,message:{source:{callId:"load"},isError:kind==="failed",content:[{type:"text",text:visible}]}})
+      }
       start(n)
       await step(n,1,"查询 ABC 最新股价",()=>{
-        events("tool/call",{turn:n,callId:"load",name:ptc?"run_code":"skill",arguments:JSON.stringify(ptc?{}:args)})
-        if(ptc) events("tool/ptc-dispatch",{turn:n,rootCallId:kind==="wrong-root"?"other":"load",name:"skill",arguments:args,isError:kind==="inner-error",content})
-        const visible=kind==="combined"?"other\n"+text+"\noutput":kind==="combined-partial"?"other\n"+text.slice(0,-10):kind==="body"?"Complete test instructions":kind==="partial"?"Complete test":text
-        result=events("tool/result",{turn:n,message:{source:{callId:"load"},isError:kind==="failed",content:[{type:"text",text:visible}]}})
+        if(kind.startsWith("admitted")) {
+          const shown=kind==="admitted"?text:text.replace("Complete test instructions",
+            kind==="admitted-blank"?" ":"[... tool result middle pruned ...]")
+          events("user/message",createUserMessage({source:{kind:"context-router-skill",name:args.name},
+            content:[{type:"text",text:"<system-reminder>Loaded</system-reminder>\n"+shown}]}))
+          return
+        }
+        requestCall({turn:n,callId:"load",isError:kind==="outer-failed",name:ptc?"run_code":"skill",arguments:JSON.stringify(ptc?{}:args)})
+        if(kind!=="orphan") finishLoad()
       })
+      if(kind==="orphan") await step(n,2,undefined,finishLoad)
       end(n)
       if(kind==="hidden")agent.session.surface.nodes=agent.session.surface.nodes.filter(id=>id!==result.seq)
       if(kind.startsWith("menu")){
@@ -1540,8 +2273,8 @@ async function verifyRoot(ptc) {
       const request=kind==="switch"?"切换到行情，查询 ABC 最新股价":kind==="plain"?"查询 ABC 最新股价":kind==="reload"?"重新加载技能再查询 ABC 最新股价":kind==="command"?"查询 ABC 股票现价并更新行情":
         kind==="named"?"使用 a-stock-data 查询 ABC 最新股价":"重新查询 ABC 最新股价，行情已更新。"
       const refresh=await step(n+2,1,request)
-      const should=kind==="success"||kind==="body"||kind==="switch"||kind==="combined"
-      assert.equal(refresh.resumeRead.length,should?1:0,kind)
+      const should=["success","body","switch","combined","admitted"].includes(kind)
+      probe(refresh.resumeRead.length===(should?1:0),kind)
       if(should){
         assert(refresh.entries.includes("stock_price"))
         assert(!refresh.resumeRead[0].content[0].text.includes("Complete test"))
@@ -1597,7 +2330,37 @@ async function verifyRoot(ptc) {
   await fiber.dispose();await scope.dispose();await c.fiber.dispose()
   return {mode:ptc?"ptc":"native",pinned:true,restored:true,duplicates:0,estimated:[a.stats.estimatedSaved,b.stats.estimatedSaved,expanded.stats.estimatedSaved]}
 }
+// Measure only what is compared on the wire. A packed SDK should not first
+// build and charge a second, flat representation of the same bindings.
+async function checkPackedMeter(){
+  if(host==="0.4.0-alpha.1")return
+  const {mountRouting,metricsByStep}=require(path.join(bundle,"live.js"))
+  const hooks={},calls=[],entries=schemas.filter(x=>["read","skill","rhino_fillet"].includes(x.name))
+  const tools={register(){},getAll:()=>[{name:"run_code"}],registrations:{getAll:()=>entries}}
+  const session={},agent={session,ctx:{tools},model:{current:()=>({provider:"test",model:"fixture"})}}
+  mountRouting({tools,on:(name,fn)=>hooks[name]=fn,effect(){}},{system:text=>{calls.push(text);return text.length}})
+  hooks["agent/inbox/claimed"]({agent,turn:1,message:user("Rhino 建模").data})
+  const text=renderToolsSdk(entries,"repl")
+  const sdk={name:"tools:sdk",order:5000,interpolate:false,text}
+  const render=()=>hooks["system-prompt/assemble"](null,{agent,session},()=>({sections:[sdk],contexts:[]}))
+  const first=await render()
+  checkTypes(text,first.sections)
+  const joined=first.sections.filter(s=>!s.retire).map(s=>s.text).join("\n\n")
+  assert.deepEqual(calls.map(x=>x.length),[text.length,joined.length])
+  assert.deepEqual(calls,[text,joined])
+  const trigger=start()
+  hooks["session/event"](session,trigger)
+  const stats=metricsByStep.get(trigger)
+  assert.equal(stats.estimatedSaved??-stats.estimatedAdded,text.length-joined.length)
+  // An unfamiliar host footer must take the non-packed path.
+  sdk.text=text.replace("readonly toolName:", "readonly alternateName:")
+  const fallback=await render()
+  assert(!fallback.sections.some(s=>s.name.startsWith("context-router:ptc-type:")))
+  assert(fallback.sections.some(s=>s.text.includes("readonly alternateName:")))
+}
+
 async function main(){
+  await checkPackedMeter()
   console.log(JSON.stringify([await verifyRoot(false),await verifyRoot(true)]))
 
   const contracts=await require("./contracts.cjs")(mod,ctx)

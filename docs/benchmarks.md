@@ -2,6 +2,88 @@
 
 [中文首页](../README.md) · [English](../README.en.md)
 
+<a id="ptc-0169"></a>
+## v0.16.9 · PTC · DeepSeek Flash · 2027-01-02 (UTC+8)
+
+**合计省 3.68%，主要来自制表。** 两版规定任务均完成 576/576。严格检查还排除错误、漏用必要技能、重复调用、多余步骤和未显示必要结果的情况。0.16.9 唯一的过程失分是一次计算多走了 `run_code`，没有内层分派，最终数值正确。
+
+**Estimated cost fell 3.68%, mostly on spreadsheet exports.** Both builds completed all 576 tasks. Strict checks also rejected errors, missing required skills, repeated calls, unnecessary steps and missing visible results. The one strict miss in v0.16.9 was an extra `run_code` step during a calculation. It made no inner call and the answer was correct.
+
+| PTC | 用户轮次 / Turns per build | v0.16.8 CNY | v0.16.9 CNY | 节省 / Saved | 严格通过 / Strict passes | 双方均严格通过时节省 / Saved on joint passes |
+|---|---:|---:|---:|---:|---:|---:|
+| 高思考 / High | 288 | 0.28599612 | 0.27631800 | 3.38% | 279 → 288 | 0.95% |
+| 非思考 / Off | 288 | 0.25148284 | 0.24136984 | 4.02% | 276 → 287 | 0.75% |
+| **合计 / Total** | **576** | **0.53747896** | **0.51768784** | **3.68%** | **555 → 575** | **0.86%** |
+
+| 构建 / Build | 模型请求 / Calls | 输入 / Input | 命中 / Hits | 未命中 / Misses | 输出 / Output | 命中率 / Hit rate |
+|---|---:|---:|---:|---:|---:|---:|
+| High 0.16.8 | 472 | 2,575,903 | 2,454,656 | 121,247 | 28,914 | 95.2930% |
+| High 0.16.9 | 466 | 2,459,550 | 2,339,200 | 120,350 | 27,296 | 95.1068% |
+| Off 0.16.8 | 479 | 2,382,583 | 2,260,992 | 121,591 | 21,168 | 94.8967% |
+| Off 0.16.9 | 467 | 2,255,342 | 2,136,192 | 119,150 | 19,874 | 94.7170% |
+| **0.16.8** | **951** | **4,958,486** | **4,715,648** | **242,838** | **50,082** | **95.1026%** |
+| **0.16.9** | **933** | **4,714,892** | **4,475,392** | **239,500** | **47,170** | **94.9204%** |
+
+### 哪些任务更省钱 / Cost by task
+
+| 任务 / Task | 每版轮次 / Turns | v0.16.8 CNY | v0.16.9 CNY | 费用变化 / Cost change | 严格通过 / Strict passes |
+|---|---:|---:|---:|---:|---:|
+| 表格导出 / Spreadsheet export | 80 | 0.11671044 | 0.09392616 | −19.52% | 62 → 80 |
+| 其他工具任务 / Other tool tasks | 276 | 0.29697904 | 0.29852768 | +0.52% | 273 → 276 |
+| 记忆、计算等 / No tool required | 220 | 0.12378948 | 0.12523400 | +1.17% | 220 → 219 |
+
+非导出任务合计贵 0.71%。20 对长对话中 14 对省钱、6 对多花。两版都严格通过的 554 对省 0.86%，请求步数相同的 563 对省 1.06%。这些筛选结果用于判断重试和错误的影响，不能替代完整任务的费用。新版 3 轮有数字或标签歧义，若全部扣分仍有 572 轮严格通过。两版分别有 39 和 37 轮历史查询的参数未明确时段，实际使用时还应核对来源和日期。
+
+Non-export turns cost 0.71% more overall. Of 20 paired conversations, 14 cost less and 6 cost more. The 554 pairs that passed both strict checks saved 0.86%. The 563 pairs with equal step counts saved 1.06%. These subsets help explain the effects of retries and errors. Treating all three ambiguous numbers or labels as failures would leave v0.16.9 with 572 strict passes. Historical lookups omitted an explicit period in 39 and 37 turns respectively. Check dates against real sources.
+
+### 缓存压力 / Cache stress
+
+输入减少的 459 对中，177 对费用更高，其中 64 对的输出也没有增加。某轮输入从 11,698 降至 11,390，输出从 101 降至 91，未命中却从 306 增至 510，费用上涨 16.40%。若旧版不变，新版只需再有 20,196 个命中 token 转为未命中就会抵消 0.01979112 元的净节省。
+
+Of 459 pairs with fewer input tokens, 177 cost more. In 64 of those, output did not increase either. One turn used 11,390 input tokens instead of 11,698 and 91 output tokens instead of 101. Misses rose from 306 to 510 and cost rose 16.40%. With everything else fixed, converting another 20,196 hits to misses on v0.16.9 alone would erase its CNY 0.01979112 net saving.
+
+| 独立测试，每格 6 次 / Six requests per cell | 0.16.8 命中 / 未命中 / 输出 | 0.16.8 CNY | 0.16.9 Hits / Misses / Output | 0.16.9 CNY |
+|---|---:|---:|---:|---:|
+| 冷启动 / Cold | 0 / 35,325 / 435 | 0.03706500 | 0 / 34,683 / 428 | 0.03639500 |
+| 原样复用 / Warm | 34,176 / 1,149 / 435 | 0.00357252 | 33,533 / 1,150 / 427 | 0.00352866 |
+| 改开头的会话标识 / Changed prefix | 0 / 35,325 / 430 | 0.03704500 | 0 / 34,683 / 427 | 0.03639100 |
+
+另取六个固定历史位置，每次只发首个非思考请求。只改开头的会话标识，新版费用就变为热缓存时的 **10.31 倍**。主测 40 段正常会话每段只发一次请求头，首请求后单次未命中最高为 674 → 668。压力样本刻意改变前缀，未计入主测费用或完成率。
+
+We took the first non-reasoning request at each of six fixed points in long histories. Changing only the leading session identifier raised v0.16.9 cost to **10.31×** its warm cost. In the 40 ordinary sessions, each sent its header once. The largest miss count after the first request fell from 674 to 668. This deliberate prefix change is a separate stress test.
+
+### 方法与限制 / Method and limits
+
+真实模型回执来自 DSH Desktop 0.3.0-rc.5 的 `deepseek-flash`。每轮 4 段 28 轮和 1 段 32 轮，分别测试高思考和非思考，再反转出场顺序各跑一次。主测共 1,884 次请求，完整会话逐轮配对，中断片段不混入结果。使用 48 个模拟工具、20 个模拟技能和受限静态解释器。核对答案中的规定事实、操作、参数和可见回执，未验收真实文件内容或所有自由文本。多轮共享历史，不能视为独立抽样。
+
+DSH Desktop 0.3.0-rc.5 supplied live `deepseek-flash` usage receipts. Four 28-turn conversations and one 32-turn conversation ran twice in each reasoning setting, reversing order on the second run. The main comparison includes 1,884 model requests from complete paired sessions. Interrupted fragments were excluded. We used 48 simulated tools, 20 simulated skills and a restricted static interpreter. Checks cover specified facts, operations, arguments and visible receipts. Real file contents and arbitrary prose were outside the checks. Turns share history.
+
+两次版本对照都按[测试时的空闲价](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)计算。每百万 token 的命中输入、未命中输入、输出分别为 0.02、1、4 元，单列缓存写入为零。计入失败和纠正步骤，未核对账户实扣。数据来自发布前对应版本的路由代码。公开包保留独立包名和校准配置。0.16.9 标准模式只做 144 轮、233 步固定回放，模型可见内容与 0.16.8 一致。
+
+Both studies use [off-peak prices at test time](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/) of CNY 0.02, 1 and 4 per million cached input, uncached input and output tokens respectively. Separate cache writes were zero. We counted failed and corrective steps and did not verify account debits. Measurements used the corresponding routing code before public packaging. The public build has its own package identity and calibration defaults. For Standard, v0.16.9 had only a fixed 144-turn, 233-step replay with identical model-visible content to v0.16.8.
+
+### 开源包验收 / Public build checks
+
+2027-01-03，公开版 `npm test` 通过 163/163。`npm run bench` 覆盖七套共 84 个合成案例，必需项 273 个，漏选 0。DSH 0.3.0-rc.5 隔离测试确认两种模式都能按步骤固定并恢复工具范围，回放、交错会话与释放检查均通过。公开包不内置个人校准样本。这些检查没有额外调用付费模型。
+
+On 2027-01-03, the public build passed 163/163 tests. Seven synthetic suites covered 84 cases with zero missed requirements out of 273. Isolated DSH 0.3.0-rc.5 checks passed pinning and restoration in both modes, replay, interleaved sessions and disposal. The package ships without personal calibration samples. These checks made no additional paid model calls.
+
+<a id="comparison-0168"></a>
+## v0.16.7 → v0.16.8 · DeepSeek Flash · 2027-01-01 (UTC+8)
+
+这是更早的独立对照。每种模式四个条件各 144 轮，分别为高思考、非思考、非思考拒绝重复查询、高思考放宽重复查询。共 3,990 次真实模型请求。严格检查涵盖操作错误、重复步骤和交付格式，当时单独统计漏用技能。两次测试的 v0.16.8 数据不可互换。
+
+This earlier comparison used 3,990 model requests. Each mode ran 144 turns under each of four conditions. We tested high reasoning, reasoning off, reasoning off with repeat reads rejected and high reasoning with repeat reads allowed. Missing skills were counted separately in this study. Do not substitute one study’s v0.16.8 figures for the other’s.
+
+| 模式 / Mode | v0.16.7 CNY | v0.16.8 CNY | 节省 / Saved | 完成 / Completed (576) | 加严 / Strict (576) | 未命中 / Misses | 命中率 / Hit rate |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 标准 / Standard | 1.27494288 | 0.46689484 | 63.38% | 557 → 576 | 472 → 576 | 940,756 → 237,743 | 82.19% → 93.96% |
+| PTC | 0.72649744 | 0.57394108 | 21.00% | 540 → 560 | 454 → 551 | 286,812 → 251,983 | 95.92% → 95.32% |
+
+标准模式的节省主要来自减少未命中。PTC 主要来自输出减少 21,364 个 token。仅比较双方都通过加严检查的轮次，标准与 PTC 分别省 53.93% 和 9.74%。这组对照的两个版本都开启了插件。
+
+Fewer cache misses drove most of the savings in Standard. PTC benefited most from 21,364 fewer output tokens. Among turns passing both strict checks, Standard saved 53.93% and PTC saved 9.74%. Both builds had routing enabled.
+
 ## v0.16.6 · DeepSeek Flash · 2026-12-30 (UTC+8)
 
 同一套四段 28 轮对话中，按回执折算的费用比关闭插件低 **22.59%（标准）** 和 **27.02%（PTC）**。与本次同场测试的 v0.16.5 相比，分别低 **42.57%** 和 **6.58%**。新版两种模式均通过 112/112 轮加严评分。

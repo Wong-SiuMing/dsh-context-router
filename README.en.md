@@ -8,11 +8,15 @@
 
 Standard and PTC modes keep DSH permission checks in place. PTC built-ins stay available. Unclear tasks may keep the full catalog. The model can request missing tools with `context_router_expand`.
 
-**v0.16.6** reduces [prompt cache misses](#prompt-cache-misses) when switching tools. In a long-conversation test with DeepSeek Flash, estimated costs fell **22.59% in Standard** and **27.02% in PTC** compared with the plugin disabled.
+**v0.16.9** improves consecutive lookups, spreadsheet exports and result checks in PTC. Compared with v0.16.8, [estimated PTC costs](#prompt-cache-misses) fell **3.68%** on DeepSeek Flash. Strict passes rose from **555/576** to **575/576**. Exports drove the savings. Other turns cost slightly more in aggregate.
+
+The previous GitHub release was v0.16.6. This release includes the tool recovery, cache reuse and usage calibration changes from the v0.16.7 and v0.16.8 builds. [What changed](docs/usage.md#upgrade)
 
 ## Install
 
-Source version 0.16.6 supports DSH 0.3.0-rc.4 / 0.3.0-rc.5 / 0.4.0-alpha.1. Use a Node.js version supported by your DSH release.
+Source version 0.16.9 supports DSH 0.3.0-rc.4 / 0.3.0-rc.5 / 0.4.0-alpha.1. Use a Node.js version supported by your DSH release.
+
+**Upgrading an existing profile**　Quit the corresponding DSH instance and skip initialization. Download the [versioned archive](https://github.com/Wong-SiuMing/dsh-context-router/releases/download/v0.16.9/dsh-context-router-0.16.9.tgz). Replace the example profile name in `dsh plugin --profile router-demo-fresh add ./dsh-context-router-0.16.9.tgz` with your existing one. Restart that profile and check for `v0.16.9` in the panel. [Verify and upgrade](docs/usage.md#upgrade)
 
 ### 1. Initialize a separate Web profile
 
@@ -82,7 +86,27 @@ Provider input includes history and cache activity. Estimated savings cover omit
 
 **How can fewer input tokens cost more?** Say you search your inbox, check the weather, then export a spreadsheet. If the tool list appears early in each request, changing that list can break the matching prefix. The provider may then count much of the unchanged conversation as uncached input. Your conversation history stays intact. [How DeepSeek matches cached prefixes](https://api-docs.deepseek.com/guides/kv_cache/)
 
-**Standard** keeps a small set of lookup declarations stable in large tool catalogs. In this test the number of times DSH sent the tool list fell from 71 to 36. The router still selects write tools by task and checks permissions at each step. **PTC** declares tools on demand and reuses valid types and skill catalogs on the current branch. Explicit refresh requests still trigger a fresh lookup.
+**Standard** keeps a few lookup declarations available in large catalogs and selects write tools by task. **PTC** updates its internal tool declarations on demand. Both modes recheck permissions at every step. To estimate the cost of switching topics, price cached input, uncached input and output separately.
+
+### v0.16.9 · PTC costs and task quality
+
+We compared two builds of the routing code on DeepSeek Flash, alternating their order across two runs. Each completed all 576 required tasks. Strict checks also considered failed calls, repeats, missing skills and unnecessary steps.
+
+| PTC | v0.16.8 cost (CNY) | v0.16.9 cost (CNY) | Savings | Strict passes, old → new |
+|---|---:|---:|---:|---:|
+| High reasoning | 0.28600 | 0.27632 | 3.38% | 279 → 288 / 288 |
+| Reasoning off | 0.25148 | 0.24137 | 4.02% | 276 → 287 / 288 |
+| **Total** | **0.53748** | **0.51769** | **3.68%** | **555 → 575 / 576** |
+
+**Spreadsheet exports accounted for most of the savings.** The 80 export turns cost 19.52% less. The other 496 turns cost 0.71% more in aggregate. The 554 pairs that passed both strict checks saved 0.86%. Total input fell 4.91%, while the cache hit rate fell from 95.10% to 94.92%. In 64 pairs the new build used less input and no more output, yet cost more.
+
+We priced model usage receipts at [DeepSeek’s off-peak rates at test time](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/). Tools and skills were simulated. We did not check account charges. Standard had a fixed replay only, with identical model-visible content to v0.16.8. [Token counts, cache stress test and limitations](docs/benchmarks.md#ptc-0169)
+
+## Earlier releases
+
+### v0.16.7 → v0.16.8 · DeepSeek Flash
+
+A separate test of four conditions with 144 turns each found estimated costs fell 63.38% in Standard and 21.00% in PTC. The test conditions and scoring differ across studies. Do not compound the percentages. [Standard and PTC results](docs/benchmarks.md#comparison-0168)
 
 ### v0.16.6 long conversations with DeepSeek Flash
 
@@ -100,8 +124,6 @@ Each group ran four 28-turn conversations with the live model, 48 simulated busi
 Compared with v0.16.5, Standard used 2.54% more total input, but uncached input fell 54.76% and estimated cost fell **42.57%**. PTC cost **6.58%** less, mostly because the model generated fewer output tokens.
 
 To check your own costs, price cached input, uncached input and output separately. We used model usage receipts and [DeepSeek’s off-peak CNY rates](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/) at test time. We did not verify account charges. Short chats, frequent tool changes and different provider caching policies can change the outcome. [Full results and a separate 32-turn stress test](docs/benchmarks.md)
-
-## Earlier releases
 
 ### v0.16.5 long conversations with DeepSeek Flash
 
